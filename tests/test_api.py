@@ -198,6 +198,52 @@ def test_requires_edge_asn(client):
     assert client.post("/api/places/n1/tests", json=body, headers=hdr).status_code == 422  # client ASN not trusted
 
 
+def test_no_edge_header_falls_back_to_ip_lookup(client, monkeypatch):
+    # DNS-only mode: no x-visitor-asn from Cloudflare, so the server looks the visitor IP up itself.
+    seen = []
+    monkeypatch.setattr(main, "ip_asn", lambda ip: seen.append(ip) or 55836)
+    hdr = {"cf-connecting-ip": "203.0.113.251"}
+    s = start(client, "n1", hdr)
+    body = {"token": s.json()["token"], "network": "cellular", "down_mbps": 40, "up_mbps": 10, "ping_ms": 20,
+            "lat": PLACE[3], "lon": PLACE[4], "asn": 24309}
+    r = client.post("/api/places/n1/tests", json=body, headers=hdr)
+    assert r.status_code == 200, r.text
+    assert seen == ["203.0.113.251"] and r.json()["carrier"] == main.asn_name(55836)  # client's asn ignored
+
+
+def test_ip_lookup_failure_still_refused(client, monkeypatch):
+    monkeypatch.setattr(main, "ip_asn", lambda ip: None)
+    hdr = {"cf-connecting-ip": "203.0.113.252"}
+    s = start(client, "n1", hdr)
+    body = {"token": s.json()["token"], "network": "wifi", "down_mbps": 40, "up_mbps": 10, "ping_ms": 20,
+            "lat": PLACE[3], "lon": PLACE[4]}
+    assert client.post("/api/places/n1/tests", json=body, headers=hdr).status_code == 422
+
+
+@pytest.mark.parametrize("ip,name", [
+    ("122.172.80.227", "227.80.172.122.origin.asn.cymru.com"),
+    ("::ffff:122.172.80.227", "227.80.172.122.origin.asn.cymru.com"),
+    ("2405:201::1", "1.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.0.1.0.2.0.5.0.4.2.origin6.asn.cymru.com"),
+    ("10.0.0.1", None), ("198.51.100.200", None), ("not-an-ip", None),
+])
+def test_cymru_origin_name(ip, name):
+    assert main.cymru_origin_name(ip) == name
+
+
+def test_parse_cymru_origin_picks_most_specific():
+    answers = ['"24560 | 122.172.64.0/18 | IN | apnic | 2006-12-19"', '"9498 | 122.172.80.0/23 | IN | apnic | x"',
+               '"24560 | 122.172.80.0/22 | IN | apnic | 2006-12-19"', 'garbage']
+    assert main.parse_cymru_origin(answers) == 9498
+    assert main.parse_cymru_origin(['"55836 45609 | 49.36.0.0/14 | IN | apnic | x"']) == 55836
+    assert main.parse_cymru_origin([]) is None
+
+
+@pytest.mark.parametrize("asn,kind", [("38266", "mobile"), ("24309", "fixed"), ("55836", None), ("45609", None)])
+def test_net_kind_hint(client, asn, kind):
+    r = client.get("/api/net", headers={**fresh_ip(), "x-visitor-asn": asn})
+    assert r.status_code == 200 and r.json()["kind"] == kind and "no-store" in r.headers["cache-control"]
+
+
 def test_far_away_rejected_at_start(client):
     assert start(client, "n1", fresh_ip(), lat=PLACE[3] + 0.01).status_code == 422
 

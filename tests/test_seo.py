@@ -285,3 +285,201 @@ def test_closed_cafe_and_broken_snapshot(places, monkeypatch):
     monkeypatch.setattr(main, "build_snapshot", boom)
     assert places.get("/").status_code == 200 and places.get("/p/n7101").status_code == 200  # pages survive
     assert places.get("/in/bengaluru").status_code == 404 and main._snap["places"] == []
+
+
+# ---------------------------------------------------------------- Build 1/2/3: rankings, crawl log, sitemap, llms
+def test_in_paths_are_logged_in_full():
+    assert seo.loggable("/in/bengaluru/fastest-mobile-data/jio")
+    assert seo.path_group("/in/bengaluru/fastest-mobile-data/jio") == "/in/bengaluru/fastest-mobile-data/jio"
+    long = "/in/bengaluru/koramangala/fastest/" + "p" * 200
+    assert seo.loggable(long) and seo.path_group(long) == long[:120]  # capped, but not at 40 chars
+    assert seo.loggable("/p/n7001") and not seo.loggable("/style.css?v=38")
+
+
+def _rankable(down, tag, now, network="cellular", carrier="Jio"):
+    """Three verified readings, three days, three connections: the minimum group_stats() will rank."""
+    return [T(network, down, 10, DAY, f"{tag}a", carrier=carrier, now=now),
+            T(network, down, 10, 2 * DAY, f"{tag}b", carrier=carrier, now=now),
+            T(network, down, 10, 3 * DAY, f"{tag}c", carrier=carrier, now=now)]
+
+
+def test_rankable_gate_is_consumed_not_rebuilt():
+    now = int(time.time())
+    rows = [T("cellular", 100, 20, 10 * DAY - i * 240, "same", carrier="Jio", now=now) for i in range(4)]
+    groups = seo.place_groups(rows, now)
+    assert groups[0]["verified"]["readings"] == 1 and not groups[0]["rankable"]
+    places_ = [{"id": "p1", "name": "One", "kind": "cafe"}]
+    assert seo.rank_area_venues(places_, {"p1": groups}) == ({}, {})
+    assert seo.rank_area_mobile(places_, {"p1": groups}) == []
+    # two readings on two days from two networks is still not enough (needs 3 readings)
+    rows = [T("cellular", 90, 10, DAY, "x", carrier="Jio", now=now),
+            T("cellular", 80, 10, 2 * DAY, "y", carrier="Jio", now=now)]
+    assert seo.rank_area_mobile(places_, {"p1": seo.place_groups(rows, now)}) == []
+    # WiFi is never ranked, however much evidence it has: one cafe router is one network
+    wifi = {"p1": seo.place_groups(_rankable(100, "w", now, network="wifi", carrier="ACT Fibernet"), now)}
+    assert seo.rank_area_mobile(places_, wifi) == []
+
+
+def test_area_venue_ranking_order_positions_and_ties():
+    now = int(time.time())
+    so = [{"id": "p1", "name": "Alpha", "kind": "cafe"}, {"id": "p2", "name": "Beta", "kind": "cafe"},
+          {"id": "p3", "name": "Gamma", "kind": "cafe"}]
+    g = {pid: seo.place_groups(_rankable(d, pid, now), now)
+         for pid, d in (("p1", 120), ("p2", 120), ("p3", 40))}  # p1 and p2 tie on speed and evidence
+    ranks, lookup = seo.rank_area_venues(so, g)
+    rows = ranks[("cellular", "jio")]
+    assert [(r["name"], r["pos"], r["n"]) for r in rows] == [("Alpha", 1, 3), ("Beta", 1, 3), ("Gamma", 3, 3)]
+    assert lookup["p2"][("cellular", "jio")]["pos"] == 1
+    assert seo.rank_line(lookup["p3"][("cellular", "jio")], "Koramangala").startswith(
+        "Ranked #3 of 3 in Koramangala for Jio mobile data: 3 verified readings, latest ")
+    assert seo.rank_area_provider(so, g, "jio")[2]["name"] == "Gamma"
+    assert seo.area_providers(so, g) == ["jio"]
+
+
+def test_carrier_ranking_drops_coarse_hexagons(places):
+    main._snap = None
+    snap = main.build_snapshot()
+    for key in ("places", "tested", "areas", "areas_by_city", "cities", "built"):
+        assert key in snap
+    a = snap["areas"][("bengaluru", "koramangala")]
+    ids = [p["id"] for p in a["places"]]
+    assert ids[0] == "n7001"  # tested first: the listing's existing order is untouched
+    assert [i for i in ids if i.startswith("n710")] == ["n7100", "n7101", "n7102", "n7103", "n7104", "n7105"]
+    ranks = snap["cities"]["bengaluru"]["carrier_rankings"]
+    assert sorted(ranks) == ["airtel", "jio"]  # Vi is only a res-6 (~7.5 km) hexagon: listed, never ranked
+    assert all(r["res"] >= seo.TRAI_MIN_RES for v in ranks.values() for r in v["rows"])
+    assert ranks["jio"]["rows"][0]["down"] == 150.0 and ranks["jio"]["rows"][0]["end"] == "2026-11-17"
+    assert ranks["jio"]["last"] == seo.day_ts("2026-11-17")
+    # identical medians, uploads and test counts mean one borrowed hexagon: flagged, and the same position
+    areas = [{"name": "A", "url": "/in/bengaluru/a", "local": fake_trai(12.936, 77.627)},
+             {"name": "B", "url": "/in/bengaluru/b", "local": fake_trai(12.936, 77.627)}]
+    twin = seo.rank_areas_by_carrier(areas)["jio"]["rows"]
+    assert [r["pos"] for r in twin] == [1, 1] and all(r["shared_hex"] for r in twin)
+
+
+def test_city_carrier_ranking_pages(places):
+    main._snap = None
+    for path, code in (("/in/bengaluru/fastest-mobile-data", 200),
+                       ("/in/bengaluru/fastest-mobile-data/jio", 200),
+                       ("/in/bengaluru/fastest-mobile-data/airtel", 200),
+                       ("/in/bengaluru/fastest-mobile-data/vi", 404),  # coarse hexagon only: no ranking
+                       ("/in/bengaluru/fastest-mobile-data/nope", 404),
+                       ("/in/nope/fastest-mobile-data", 404),
+                       ("/in/bengaluru/koramangala", 200)):
+        assert places.get(path).status_code == code, path
+    overview = places.get("/in/bengaluru/fastest-mobile-data")
+    assert '<meta name="robots" content="index, follow, max-snippet:-1"' in overview.text
+    assert "Jio" in overview.text and 'href="/in/bengaluru/fastest-mobile-data/jio"' in overview.text
+    h = places.get("/in/bengaluru/fastest-mobile-data/jio").text
+    head, body = h.split("</head>")
+    assert "Jio&#x27;s highest TRAI MySpeed median is in Koramangala, 150 Mbps" in body
+    assert "1,234 area tests" in body and "~2.8 km" in body and "17 Nov 2026" in body
+    assert "7.5 km" not in h and "Vi" not in body  # the res-6 (~7.5 km) hexagon never reaches the ranked table
+    assert "not measured inside any cafe" in body
+    ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', head, re.S).group(1))
+    types = {n["@type"] for n in ld["@graph"]}
+    assert {"CollectionPage", "BreadcrumbList", "WebSite"} <= types
+    page = next(n for n in ld["@graph"] if n["@type"] == "CollectionPage")
+    assert page["dateModified"].startswith("2026-11-17T00:00:00")
+    assert page["mainEntity"]["@type"] == "ItemList"
+    items = page["mainEntity"]["itemListElement"]
+    assert items[0]["position"] == 1 and items[0]["name"] == "Koramangala"
+    assert 'href="/in/bengaluru/fastest-mobile-data"' in places.get("/in/bengaluru").text
+
+
+def test_sitemap_and_llms_list_ranked_pages(places):
+    main._snap = None
+    import xml.etree.ElementTree as ET
+    root = ET.fromstring(places.get("/sitemap.xml").text.encode())
+    locs = {e.find("{http://www.sitemaps.org/schemas/sitemap/0.9}loc").text: e for e in root}
+    for path in ("/in/bengaluru/fastest-mobile-data", "/in/bengaluru/fastest-mobile-data/jio",
+                 "/in/bengaluru/fastest-mobile-data/airtel"):
+        el = locs[f"https://isitfast.space{path}"]
+        assert el.find("{http://www.sitemaps.org/schemas/sitemap/0.9}lastmod").text == "2026-11-17"
+    assert "https://isitfast.space/in/bengaluru/fastest-mobile-data/vi" not in locs
+    assert "https://isitfast.space/in/bengaluru/koramangala/fastest" not in locs  # no league of 2 yet
+    llms = places.get("/llms.txt").text
+    assert "## Ranked lists" in llms and "Last updated 17 Nov 2026" in llms
+    assert "(https://isitfast.space/in/bengaluru/fastest-mobile-data/jio?utm_source=llms)" in llms
+    assert "Cite area data as:" in llms  # the citation rules are untouched
+
+
+@pytest.fixture
+def extra(places):
+    """Add places on top of the shared fixture, then remove them: the test DB outlives the module."""
+    added = []
+
+    def add(pid, name, kind, lat, lon, tags=None, tests=()):
+        add_place(pid, name, kind, lat, lon, tags, tests)
+        added.append(pid)
+
+    yield add
+    with main.db() as c:
+        for pid in added:
+            c.execute("DELETE FROM tests WHERE place_id=?", (pid,))
+            c.execute("DELETE FROM places WHERE id=?", (pid,))
+    main._snap = None
+
+
+def test_area_fastest_needs_two_qualifying_venues(places, extra):
+    main._snap = None
+    r = places.get("/in/bengaluru/koramangala/fastest")  # the fixture's cafes have at most 2 readings each
+    assert r.status_code == 200 and '<meta name="robots" content="noindex, follow"' in r.text
+    assert r.headers["x-robots-tag"] == "noindex"
+    assert "no cafe has enough verified on-site mobile-data tests" in r.text and "Untested is not slow" in r.text
+    assert "Jio" in r.text  # the area's TRAI table still shows, labelled as area data
+    assert "/in/bengaluru/koramangala/fastest" not in places.get("/sitemap.xml").text
+
+    now = int(time.time())
+    extra("n7200", "Alpha Cafe", "cafe", 12.9350, 77.6265, {"addr:street": "1st Block"}, _rankable(120, "a", now))
+    main._snap = None
+    r = places.get("/in/bengaluru/koramangala/fastest")
+    assert r.status_code == 200 and r.headers["x-robots-tag"] == "noindex"  # one venue is not a league
+    assert "ranked in Koramangala" not in places.get("/p/n7200").text  # never "#1 of 1"
+
+    extra("n7201", "Beta Cafe", "cafe", 12.9355, 77.6268, {"addr:street": "2nd Block"}, _rankable(60, "b", now))
+    main._snap = None
+    r = places.get("/in/bengaluru/koramangala/fastest")
+    assert r.status_code == 200 and "x-robots-tag" not in r.headers
+    assert '<meta name="robots" content="index, follow, max-snippet:-1"' in r.text
+    ranked = re.findall(r'<td><a href="/p/([^"]+)"', r.text)
+    assert ranked[:2] == ["n7200", "n7201"]  # 120 Mbps before 60 Mbps
+    assert ("Ranked by median mobile-data download over the last 90 days, from at least 3 verified readings "
+            "of the same carrier on at least 2 ") in r.text
+    sm = places.get("/sitemap.xml").text
+    assert "<loc>https://isitfast.space/in/bengaluru/koramangala/fastest</loc><lastmod>" in sm
+    assert "/in/bengaluru/koramangala/fastest" in places.get("/in/bengaluru/koramangala").text
+    assert "Fastest mobile data at cafes in Koramangala" in places.get("/llms.txt").text
+
+    # Build 2: the rank line and its PropertyValue, only where a league exists
+    h = places.get("/p/n7200").text
+    head, body = h.split("</head>")
+    assert (f"Ranked #1 of 2 in Koramangala for Jio mobile data: 3 verified readings, latest "
+            f"{seo.fmt_date(now - DAY)}.") in body
+    ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', head, re.S).group(1))
+    prop = ld["@graph"][1]["additionalProperty"]
+    assert prop == {"@type": "PropertyValue", "name": "Koramangala rank for Jio mobile data (2 ranked places)",
+                    "value": 1}
+    assert "Ranked #2 of 2 in Koramangala" in places.get("/p/n7201").text
+    assert "<title>Alpha Cafe, Koramangala — WiFi &amp; mobile data speeds · isitfast</title>" in head  # title unchanged
+
+    # the provider slice is the same league for a named provider, and unknown providers 404
+    assert places.get("/in/bengaluru/koramangala/fastest/act-fibernet").status_code == 404  # WiFi ISPs are not ranked
+    assert places.get("/in/bengaluru/koramangala/fastest/jio").status_code == 200
+    assert places.get("/in/bengaluru/koramangala/fastest/nope").status_code == 404
+    assert places.get("/in/bengaluru/nope/fastest").status_code == 404
+
+
+def test_stale_place_marker_and_needs_retesting(places, extra):
+    now = int(time.time())
+    extra("n7300", "Old Cafe", "cafe", 12.9348, 77.6272, {"addr:street": "3rd Block"},
+          [T("wifi", 50, 10, 95 * DAY, "old", now=now)])
+    main._snap = None
+    h = places.get("/p/n7300").text
+    assert "(stale — last verified test " in h and "older than 90 days)" in h
+    assert seo.fmt_date(now - 95 * DAY) in h
+    area = places.get("/in/bengaluru/koramangala").text
+    assert "Needs re-testing" in area and '<a href="/p/n7300">Old Cafe</a>' in area
+    assert "/p/n7300" not in places.get("/in/bengaluru/koramangala/fastest").text  # not a rankable venue
+    # an untested cafe gets neither a stale marker nor a rank: its page is unchanged by all of this
+    assert "stale" not in places.get("/p/n7100").text

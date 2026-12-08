@@ -861,13 +861,26 @@
     cancelBtn.disabled = false; cancelBtn.hidden = false;
     $("#netset").disabled = false;
     tv.querySelector(".actions").classList.remove("one");
-    const c = navigator.connection;
-    const net = c && c.type ? (c.type === "cellular" ? "cellular" : "wifi") : preset || "wifi";
-    tv.querySelector(`input[value="${net}"]`).checked = true;
     const setNote = () => setStatus("", dataNote(netVal()));
-    setNote();
-    tv.querySelectorAll("input[name=network]").forEach((r) => (r.onchange = () => { if (!running) setNote(); }));
+    const pick = (net) => { tv.querySelector(`input[value="${net}"]`).checked = true; setNote(); };
+    // Default to what the visitor is actually on: the browser's connection type when it says (Chrome on
+    // Android), else the server's read of their carrier network (Vi = mobile; ACT, Hathway, Airtel fibre = WiFi),
+    // else the map's Mobile data / WiFi filter. A manual pick always wins.
+    let touched = false;
+    const fromDevice = deviceNet();
+    pick(fromDevice || preset || (state.mode === "mobile" ? "cellular" : "wifi"));
+    if (!fromDevice && !preset) netHint().then((h) => { if (h && testing && !touched && !running) pick(h); });
+    tv.querySelectorAll("input[name=network]").forEach((r) => (r.onchange = () => { touched = true; if (!running) setNote(); }));
     panel.hidden = true; tv.hidden = false; scroller.scrollTop = 0;
+  }
+  function deviceNet() {
+    const t = navigator.connection?.type;
+    return t === "cellular" ? "cellular" : t === "wifi" || t === "ethernet" ? "wifi" : null; // "unknown"/none: no answer
+  }
+  let netHintP = null;
+  function netHint() { // "cellular" | "wifi" | null, from the visitor's network as the server sees it (once per page)
+    netHintP ??= fetch("/api/net").then((r) => (r.ok ? r.json() : {})).then((j) => ({ mobile: "cellular", fixed: "wifi" })[j.kind] || null).catch(() => null);
+    return netHintP;
   }
   function hideTest() {
     if (!testing) return;
@@ -1088,7 +1101,7 @@
         <span class="hl-go">${ok ? `Test${ic("chev")}` : "Too far"}</span></button></li>`;
     }).join("");
     panel.innerHTML = `<div class="ph"><h2>Where are you?</h2>${closeBtn()}
-        <p class="meta-line">Places within ${reach} m of you${me.acc > PRECISE_ACC_M ? ` (your location is ±${Math.round(me.acc)} m)` : ""}. Pick the one you're in.</p></div>
+        <p class="meta-line">Places within ${Math.round(reach)} m of you${me.acc > PRECISE_ACC_M ? ` (your location is ±${Math.round(me.acc)} m)` : ""}. Pick the one you're in.</p></div>
       ${herePicks.length ? `<ul class="here-list">${rows}</ul>` : `<p class="muted">We couldn't find a cafe, coworking space or other place right where you are.</p>`}
       <p class="muted small">Not listed? Close this and tap your place on the map.</p>`;
     wireClose();

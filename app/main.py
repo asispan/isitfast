@@ -85,6 +85,9 @@ ASN_NAMES = {
 }
 # Fixed-broadband ASNs: a "mobile data" test from these is re-labelled as WiFi.
 FIXED_ASNS = {24560, 24309, 18209, 17488, 133982, 134674, 17665}
+# Mobile-only ASNs (Vi). Jio (55836), BSNL (9829) and Airtel 45609 carry mobile and home broadband alike
+# (Airtel fibre's IPv6, and often IPv4, egresses via 45609), so they give no hint.
+MOBILE_ASNS = {38266, 55410, 45271}
 
 PLACE_COLS = "id, name, kind, lat, lon, qk, tags, cell, updated_at"
 HTTP = httpx.Client(headers={"User-Agent": UA}, timeout=httpx.Timeout(8.0, connect=3.0), follow_redirects=True)
@@ -899,12 +902,18 @@ def test_start(pid: str, s: StartIn, req: Request):
 
 @app.post("/api/places/{pid}/tests")
 def add_test(pid: str, t: TestIn, req: Request):
-    # Only trust the ASN Cloudflare saw for this request (a transform rule sets x-visitor-asn). Never fall
-    # back to the client-supplied value: without the edge header the network can't be verified.
+    # Trust the ASN Cloudflare saw for this request (a transform rule sets x-visitor-asn). When the site is
+    # served DNS-only there is no edge header, so look the visitor's IP up ourselves (nginx drops any
+    # client-sent x-visitor-asn that didn't come through Cloudflare). Never use the client-supplied value.
     try:
         asn = int(req.headers.get("x-visitor-asn", "")) or None
     except ValueError:
         asn = None
+    if asn:
+        metric("asn_source", "edge")
+    else:
+        asn = ip_asn(client_ip(req))
+        metric("asn_source", "lookup" if asn else "lookup_fail")
     asn = asn or int(os.environ.get("DEV_ASN", "0")) or None  # local development only; unset in production
     if not asn:
         metric("test_reject", "no_asn")
@@ -1006,6 +1015,53 @@ def asn_name(asn: int | None) -> str | None:
     with db() as c:
         c.execute("INSERT OR REPLACE INTO asn_cache VALUES (?,?,?,?)", (asn, name, ok, now))
     return name
+
+
+def cymru_origin_name(ip: str) -> str | None:
+    """DNS name for Team Cymru's IP-to-ASN lookup, e.g. 1.2.3.4 -> 4.3.2.1.origin.asn.cymru.com.
+    None for anything that isn't a public address (private, loopback, test ranges)."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return None
+    if isinstance(a, ipaddress.IPv6Address) and a.ipv4_mapped:
+        a = a.ipv4_mapped
+    if not a.is_global:
+        return None
+    if a.version == 4:
+        return ".".join(reversed(str(a).split("."))) + ".origin.asn.cymru.com"
+    return ".".join(reversed(a.exploded.replace(":", ""))) + ".origin6.asn.cymru.com"
+
+
+def parse_cymru_origin(answers: list[str]) -> int | None:
+    """Pick the ASN of the most specific prefix from Cymru TXT answers like
+    '24560 | 122.172.80.0/23 | IN | apnic | 2006-12-19' (a multi-origin prefix lists 'A B': take the first)."""
+    best: tuple[int, int] | None = None
+    for txt in answers:
+        parts = [p.strip() for p in txt.strip('"').split("|")]
+        try:
+            asn, plen = int(parts[0].split()[0]), int(parts[1].rsplit("/", 1)[1])
+        except (IndexError, ValueError):
+            continue
+        if asn and (best is None or plen > best[1]):
+            best = (asn, plen)
+    return best[0] if best else None
+
+
+def ip_asn(ip: str) -> int | None:
+    """The visitor network's ASN from its IP (Team Cymru via DoH, BGP-based). Used only when the Cloudflare
+    edge header is missing. None on any failure, so the caller refuses the test instead of guessing."""
+    name = cymru_origin_name(ip)
+    if not name:
+        return None
+    try:
+        resp = outbound("doh_ip", lambda: HTTP.get(
+            "https://cloudflare-dns.com/dns-query", params={"name": name, "type": "TXT"},
+            headers={"accept": "application/dns-json"}, timeout=4,
+        ))
+        return parse_cymru_origin([a["data"] for a in resp.json().get("Answer", []) if a.get("type") == 16])
+    except (httpx.HTTPError, KeyError, TypeError, ValueError):
+        return None
 
 
 def client_ip(req: Request) -> str:
@@ -1252,6 +1308,21 @@ def whereami(req: Request):
     return {"lat": lat, "lon": lon, "city": req.headers.get("cf-ipcity"), "country": country}
 
 
+@app.get("/api/net")
+def net_kind(req: Request):
+    """Is the visitor on mobile data or fixed broadband, judged from their network (ASN)? Used only to pre-select
+    the test form's network when the browser can't say (iOS, most desktop browsers). `kind` is null when the
+    carrier runs both (Jio, BSNL) or the network is unknown. Never stored."""
+    try:
+        asn = int(req.headers.get("x-visitor-asn", "")) or None
+    except ValueError:
+        asn = None
+    asn = asn or ip_asn(client_ip(req))
+    kind = "mobile" if asn in MOBILE_ASNS else "fixed" if asn in FIXED_ASNS else None
+    return JSONResponse({"kind": kind, "carrier": asn_name(asn) if asn else None},
+                        headers={"Cache-Control": "private, no-store"})
+
+
 @app.get("/healthz")
 def healthz():
     return {"ok": True}
@@ -1394,6 +1465,16 @@ def place_page_parts(pid: str, request: Request | None) -> dict | None:
     where = seo.locality(place["tags"], place["lat"], place["lon"], area and area["name"]) if public else ""
     name = place["name"] or "This place"
     short = f"{name}{', ' + where.split(', ')[0] if where else ''}"
+    # League position, only when this neighbourhood has at least two rankable venues in that network.
+    rank_entry = None
+    if public and area and area.get("indexable"):
+        rank_entry = seo.rank_for_place((snapshot()["areas"].get(area["key"]) or {}).get("venue_rank_lookup") or {},
+                                        pid, groups)
+    rank_txt = seo.rank_line(rank_entry, area["name"]) if rank_entry and area else ""
+    rank_info = None
+    if rank_entry and area:
+        rank_info = {"pos": rank_entry["pos"], "n": rank_entry["n"], "label": rank_entry["label"],
+                     "area": area["name"]}
     if not place["name"]:
         title = "WiFi & mobile data speeds here · isitfast"
     elif groups:
@@ -1407,9 +1488,9 @@ def place_page_parts(pid: str, request: Request | None) -> dict | None:
     return {
         "title": title, "desc": desc, "robots": "index, follow, max-snippet:-1" if ok else "noindex, follow",
         "jsonld": seo.place_jsonld(place, seo.city_for(place["lat"], place["lon"]) or "", groups, url, canon, title,
-                                   SITE_DESC) if ok else "",
+                                   SITE_DESC, rank_info) if ok else "",
         "ssr": seo.place_summary_html(place, where, groups, canon.removeprefix("https://"), local,
-                                      area if area and area.get("indexable") else None) if public else "",
+                                      area if area and area.get("indexable") else None, rank_txt) if public else "",
     }
 
 
@@ -1439,6 +1520,7 @@ def build_snapshot() -> dict:
             f"((kind IN ({','.join('?' * len(kinds))}) AND gone_at IS NULL) OR id IN "
             "(SELECT place_id FROM tests WHERE verified=1))", kinds).fetchall()
         places, areas_out = [], {}
+        gmap: dict[str, list] = {}  # place id -> place_groups(), so leagues can be built once per area
         for p in rows:
             if not seo.OSM_ID.match(p["id"]) or p["kind"] in RESIDENTIAL_KINDS:
                 continue
@@ -1468,7 +1550,9 @@ def build_snapshot() -> dict:
                 key = (city, area["slug"])
                 a = areas_out.setdefault(key, {**area, "url": _area_url(city, area["slug"]), "places": []})
                 a["places"].append(entry)
+                gmap[p["id"]] = groups
     cities: dict[str, dict] = {}
+    now = int(time.time())
     for (city, slug), a in areas_out.items():
         a["places"].sort(key=lambda e: (e["tested_line"] is None, e["name"].lower()))
         a["n_places"] = len(a["places"])
@@ -1476,10 +1560,21 @@ def build_snapshot() -> dict:
         a["local"] = local_carrier_lookup(a["lat"], a["lon"], max_res=seo.TRAI_MIN_RES)  # one ~2.8 km hexagon
         a["indexable"] = a["n_places"] >= seo.AREA_MIN_PLACES and seo.trai_ok(a["local"])
         a["line"] = seo.area_line(a)
+        venues = [{"id": e["id"], "name": e["name"], "kind": e["kind"]} for e in a["places"]]
+        # Leagues: strictly the groups group_stats() already called rankable — nothing is re-derived here.
+        a["venue_ranks"], a["venue_rank_lookup"] = seo.rank_area_venues(venues, gmap)
+        a["fastest_rows"] = seo.rank_area_mobile(venues, gmap)
+        a["fastest_ok"] = len(a["fastest_rows"]) >= 2  # a league of one is not a ranking: noindex instead
+        a["fastest_last"] = max((r["last"] for r in a["fastest_rows"]), default=None)
+        a["providers"] = seo.area_providers(venues, gmap)
+        a["provider_ranks"] = {s: seo.rank_area_provider(venues, gmap, s) for s in a["providers"]}
+        a["stale"] = seo.stale_places(venues, gmap, now)  # tested once, long ago: worth asking again
         cities.setdefault(city, {"key": city, "name": seo.city_label(city), "url": f"/in/{city}", "areas": [],
                                  "all_areas": []})["all_areas"].append(a)
     for cdict in cities.values():
         cdict["areas"] = sorted((a for a in cdict["all_areas"] if a["indexable"]), key=lambda a: -a["n_places"])
+        # Only fine hexagons rank (seo.TRAI_MIN_RES); coarser ones stay in the area pages' own tables.
+        cdict["carrier_rankings"] = seo.rank_areas_by_carrier(cdict["areas"], seo.TRAI_MIN_RES) if cdict["areas"] else {}
     tested = sorted((e for e in places if e["tested_line"]), key=lambda e: -e["last"])
     timing("snapshot", (time.perf_counter() - t0) * 1000)
     return {"places": places, "tested": tested, "areas": areas_out, "areas_by_city": areas_by_city,
@@ -1529,7 +1624,8 @@ def place_area(lat: float, lon: float) -> dict | None:
     if not a:
         return None
     built = snap["areas"].get((city, a["slug"]))
-    return {"name": a["name"], "url": _area_url(city, a["slug"]), "indexable": bool(built and built["indexable"])}
+    return {"name": a["name"], "url": _area_url(city, a["slug"]), "key": (city, a["slug"]),
+            "indexable": bool(built and built["indexable"])}
 
 
 def indexable_places() -> list[dict]:
@@ -1578,6 +1674,57 @@ def city_page(city: str, request: Request):
     return _dir_page(request, c["url"], seo.city_page(c, canonical_base(request)), True)
 
 
+@app.api_route("/in/{city}/fastest-mobile-data", methods=["GET", "HEAD"])
+def fastest_mobile_data_page(city: str, request: Request):
+    """TRAI MySpeed median download per carrier, neighbourhood by neighbourhood. Registered before
+    /in/{city}/{slug} so "fastest-mobile-data" is not read as a neighbourhood slug."""
+    c = snapshot()["cities"].get(city) if SLUG_RE.fullmatch(city) else None
+    if not c or not c["areas"] or not c.get("carrier_rankings"):
+        raise HTTPException(404, "no carrier rankings for this city")
+    path = f"/in/{city}/fastest-mobile-data"
+    return _dir_page(request, path, seo.city_mobile_ranking_page(c, canonical_base(request)), True)
+
+
+@app.api_route("/in/{city}/fastest-mobile-data/{carrier}", methods=["GET", "HEAD"])
+def fastest_mobile_carrier_page(city: str, carrier: str, request: Request):
+    """One carrier's neighbourhood ranking in a city. Only known carriers have a page."""
+    c = snapshot()["cities"].get(city) if SLUG_RE.fullmatch(city) else None
+    if not c or carrier not in (c.get("carrier_rankings") or {}):
+        raise HTTPException(404, "unknown carrier")
+    path = f"/in/{city}/fastest-mobile-data/{carrier}"
+    return _dir_page(request, path, seo.city_carrier_page(c, carrier, canonical_base(request)), True)
+
+
+@app.api_route("/in/{city}/{slug}/fastest", methods=["GET", "HEAD"])
+def area_fastest_page(city: str, slug: str, request: Request):
+    """Cafes in one neighbourhood ranked by verified on-site mobile-data speed per carrier (WiFi is not ranked:
+    one cafe router is one network). noindex (with X-Robots-Tag) until at least two cafes qualify."""
+    snap = snapshot()
+    a = snap["areas"].get((city, slug)) if SLUG_RE.fullmatch(city) and SLUG_RE.fullmatch(slug) else None
+    if not a:
+        raise HTTPException(404, "unknown area")
+    c = snap["cities"][city]
+    base = canonical_base(request)
+    title, desc, ld, body, ok = seo.area_fastest_page(a, c, base, base.removeprefix("https://"))
+    return _dir_page(request, f"{a['url']}/fastest", (title, desc, ld, body), ok)
+
+
+@app.api_route("/in/{city}/{slug}/fastest/{provider}", methods=["GET", "HEAD"])
+def area_fastest_provider_page(city: str, slug: str, provider: str, request: Request):
+    """One provider's slice of a neighbourhood (an ISP's WiFi, or a carrier's mobile data)."""
+    snap = snapshot()
+    ok_slug = SLUG_RE.fullmatch(city) and SLUG_RE.fullmatch(slug) and SLUG_RE.fullmatch(provider)
+    a = snap["areas"].get((city, slug)) if ok_slug else None
+    if not a:
+        raise HTTPException(404, "unknown area")
+    if provider not in (a.get("providers") or ()):
+        raise HTTPException(404, "unknown provider")
+    c = snap["cities"][city]
+    base = canonical_base(request)
+    title, desc, ld, body, ok = seo.area_fastest_page(a, c, base, base.removeprefix("https://"), provider)
+    return _dir_page(request, f"{a['url']}/fastest/{provider}", (title, desc, ld, body), ok)
+
+
 @app.api_route("/in/{city}/{slug}", methods=["GET", "HEAD"])
 def area_page(city: str, slug: str, request: Request):
     """Cafes and coworking spaces in one neighbourhood, tested ones first, with TRAI's per-carrier medians."""
@@ -1606,8 +1753,58 @@ def sitemap_xml(request: Request):
         if c["areas"]:
             urls.append((c["url"], None))
             urls += [(a["url"], None) for a in c["areas"]]
+            rankings = c.get("carrier_rankings") or {}
+            if rankings:  # 3a: lastmod is TRAI's period end, the date the medians describe
+                urls.append((f"/in/{c['key']}/fastest-mobile-data",
+                             max((v["last"] for v in rankings.values() if v["last"]), default=None)))
+                urls += [(f"/in/{c['key']}/fastest-mobile-data/{slug}", v["last"])
+                         for slug, v in sorted(rankings.items())]
+            # 3b: only the leagues that are actually indexed (>= 2 qualifying venues)
+            urls += [(f"{a['url']}/fastest", a["fastest_last"]) for a in c["areas"] if a["fastest_ok"]]
+            urls += [(f"{a['url']}/fastest/{slug}", max((r["last"] for r in rows), default=None))
+                     for a in c["areas"] for slug, rows in (a.get("provider_ranks") or {}).items() if len(rows) >= 2]
     urls += [(f"/p/{p['id']}", p["last"]) for p in snap["places"]]
     return Response(seo.sitemap_xml(canonical_base(request), urls), media_type="application/xml", headers=TEXT_CACHE)
+
+
+def ranked_links(snap: dict) -> list[dict]:
+    """llms.txt's ranked-list entries: the URLs the sitemap indexes, with a one-line, data-derived summary."""
+    out: list[dict] = []
+    for c in snap["cities"].values():
+        if not c["areas"]:
+            continue
+        rankings = c.get("carrier_rankings") or {}
+        for slug, v in sorted(rankings.items(), key=lambda kv: (-kv[1]["n_areas"], kv[0])):
+            top = v["rows"][0]
+            out.append({"name": f"{v['name']} mobile data in {c['name']}, by neighbourhood",
+                        "url": f"/in/{c['key']}/fastest-mobile-data/{slug}",
+                        "line": f"{v['n_areas']} neighbourhood{'s' if v['n_areas'] != 1 else ''}, highest median "
+                                f"{seo.mbps(top['down'])} Mbps in {top['area']} (TRAI MySpeed, area medians)",
+                        "day": v["period_end"] or ""})
+        if rankings:
+            best = max(rankings.values(), key=lambda v: v["rows"][0]["down"])
+            out.append({"name": f"Fastest mobile data in {c['name']}, every carrier",
+                        "url": f"/in/{c['key']}/fastest-mobile-data",
+                        "line": f"{len(rankings)} carriers compared; highest area median {seo.mbps(best['rows'][0]['down'])} "
+                                f"Mbps ({best['name']} in {best['rows'][0]['area']})",
+                        "day": max((v["period_end"] for v in rankings.values() if v["period_end"]), default="")})
+        for a in c["areas"]:
+            if a["fastest_ok"]:
+                top = a["fastest_rows"][0]
+                out.append({"name": f"Fastest mobile data at cafes in {a['name']}, {c['name']}",
+                            "url": f"{a['url']}/fastest",
+                            "line": f"{len(a['fastest_rows'])} ranked cafes; {top['name']} at "
+                                    f"{seo.mbps(top['down'])} Mbps median on {top['label']}",
+                            "day": seo.day_iso(a["fastest_last"])})
+            for slug, rows in sorted((a.get("provider_ranks") or {}).items()):
+                if len(rows) < 2:  # same gate as the sitemap: only a league of two or more is indexed
+                    continue
+                top = rows[0]
+                out.append({"name": f"Fastest {top['label']} at cafes in {a['name']}, {c['name']}",
+                            "url": f"{a['url']}/fastest/{slug}",
+                            "line": f"{len(rows)} ranked cafes; {top['name']} at {seo.mbps(top['down'])} Mbps median",
+                            "day": seo.day_iso(top["last"])})
+    return out
 
 
 @app.api_route("/llms.txt", methods=["GET", "HEAD"])
@@ -1616,7 +1813,8 @@ def llms_txt(request: Request):
     with db() as c:
         n_verified = c.execute("SELECT COUNT(*) FROM tests WHERE verified=1").fetchone()[0]
     cities = [c for c in snap["cities"].values() if c["areas"]]
-    return Response(seo.llms_txt(canonical_base(request), cities, snap["tested"], len(snap["places"]), n_verified),
+    return Response(seo.llms_txt(canonical_base(request), cities, snap["tested"], len(snap["places"]), n_verified,
+                                 ranked_links(snap)),
                     media_type="text/plain; charset=utf-8", headers=TEXT_CACHE)
 
 
