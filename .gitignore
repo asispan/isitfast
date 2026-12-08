@@ -7,6 +7,9 @@ __pycache__/
 # optional local modules
 app/local_*
 
+# written by deploy/isitfast-release at deploy time
+web/release.txt
+
 # local notes
 docs/
 

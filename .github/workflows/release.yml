@@ -1,0 +1,123 @@
+# Releases are the only way code reaches the servers.
+#   GitHub pre-release (e.g. v1.4.0-rc.1)  -> tests -> staging (staging.isitfast.space)
+#   GitHub full release (e.g. v1.4.0)      -> tests -> approval -> production (isitfast.space)
+# Re-deploy / roll back: Actions -> Release -> Run workflow, "Use workflow from" = the tag, pick the environment.
+#
+# Jobs run on the self-hosted mac-mini runner. This workflow never runs on pull requests, so fork code can't
+# reach that machine. The runner holds no shell on the server: each environment's SSH key is pinned to a
+# forced command (deploy/isitfast-release) that only deploys a tag it fetches from this repository itself.
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy the selected tag
+        type: choice
+        options: [staging, production]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: Resolve release
+    runs-on: [self-hosted, mac-mini, isitfast]
+    outputs:
+      tag: ${{ steps.r.outputs.tag }}
+      sha: ${{ steps.r.outputs.sha }}
+      environment: ${{ steps.r.outputs.environment }}
+    steps:
+      - id: r
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          REL_TAG: ${{ github.event.release.tag_name }}
+          REL_PRE: ${{ github.event.release.prerelease }}
+          INPUT_ENV: ${{ inputs.environment }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          api() { curl -fsSL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "https://api.github.com/repos/$REPO/$1"; }
+          if [ "$EVENT" = "release" ]; then
+            tag="$REL_TAG"; pre="$REL_PRE"
+            if [ "$pre" = "true" ]; then env=staging; else env=production; fi
+          else
+            [ "$REF_TYPE" = "tag" ] || { echo "::error::Run this workflow from a release tag (Use workflow from -> Tags)"; exit 1; }
+            tag="$REF_NAME"; env="$INPUT_ENV"
+            pre="$(api "releases/tags/$tag" | python3 -c 'import json,sys; print(str(json.load(sys.stdin)["prerelease"]).lower())')" \
+              || { echo "::error::$tag has no published GitHub release"; exit 1; }
+          fi
+          if [ "$env" = "production" ]; then
+            [ "$pre" = "false" ] || { echo "::error::$tag is a pre-release; production only takes full releases"; exit 1; }
+            echo "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' || { echo "::error::production tags look like v1.2.3"; exit 1; }
+          fi
+          sha="$(api "commits/$tag" | python3 -c 'import json,sys; print(json.load(sys.stdin)["sha"])')"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "environment=$env" >> "$GITHUB_OUTPUT"
+          echo "### $tag ($sha) -> $env" >> "$GITHUB_STEP_SUMMARY"
+
+  test:
+    name: Tests
+    needs: resolve
+    runs-on: [self-hosted, mac-mini, isitfast]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.resolve.outputs.sha }}
+          persist-credentials: false
+      - name: uv (installed once per runner, pinned)
+        run: |
+          if ! [ -x "$HOME/.local/bin/uv" ]; then
+            curl -LsSf https://astral.sh/uv/0.10.12/install.sh | env UV_INSTALL_DIR="$HOME/.local/bin" INSTALLER_NO_MODIFY_PATH=1 sh
+          fi
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: pytest
+        run: uv run --isolated --python 3.12 --with-requirements requirements.txt --with-requirements requirements-dev.txt -- python -m pytest -q
+
+  deploy:
+    name: Deploy to ${{ needs.resolve.outputs.environment }}
+    needs: [resolve, test]
+    runs-on: [self-hosted, mac-mini, isitfast]
+    environment:
+      name: ${{ needs.resolve.outputs.environment }}
+      url: ${{ needs.resolve.outputs.environment == 'production' && 'https://isitfast.space' || 'https://staging.isitfast.space' }}
+    concurrency:
+      group: deploy-${{ needs.resolve.outputs.environment }}
+      cancel-in-progress: false
+    steps:
+      - name: Deploy over SSH (forced command on the server)
+        env:
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.DEPLOY_KNOWN_HOSTS }}
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          ENVIRONMENT: ${{ needs.resolve.outputs.environment }}
+          TAG: ${{ needs.resolve.outputs.tag }}
+          SHA: ${{ needs.resolve.outputs.sha }}
+        run: |
+          set -euo pipefail
+          d="$(mktemp -d)"; trap 'rm -rf "$d"' EXIT
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$d/key"; chmod 600 "$d/key"
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > "$d/known_hosts"
+          ssh -i "$d/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$d/known_hosts" -o ConnectTimeout=15 -p "$DEPLOY_PORT" \
+              "$DEPLOY_USER@$DEPLOY_HOST" deploy "$ENVIRONMENT" "$TAG" "$SHA"
+      - name: Verify the public site serves the release
+        if: needs.resolve.outputs.environment == 'production'
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          for i in $(seq 1 20); do
+            got="$(curl -fsS "https://isitfast.space/healthz?ci=$GITHUB_RUN_ID-$i" | python3 -c 'import json,sys; print(json.load(sys.stdin).get("release") or "")' || true)"
+            [ "$got" = "$TAG" ] && { echo "isitfast.space serves $got"; exit 0; }
+            sleep 6
+          done
+          echo "::error::isitfast.space reports release '$got', expected '$TAG'"; exit 1

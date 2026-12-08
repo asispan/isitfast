@@ -1323,9 +1323,21 @@ def net_kind(req: Request):
                         headers={"Cache-Control": "private, no-store"})
 
 
+def _release() -> str | None:
+    """Release tag this build was deployed from (deploy/isitfast-release writes web/release.txt), else None."""
+    try:
+        with open(os.path.join(WEB_DIR, "release.txt")) as f:
+            return f.read().strip()[:64] or None
+    except OSError:
+        return None
+
+
+RELEASE = _release()
+
+
 @app.get("/healthz")
 def healthz():
-    return {"ok": True}
+    return {"ok": True, "release": RELEASE}
 
 
 @app.middleware("http")

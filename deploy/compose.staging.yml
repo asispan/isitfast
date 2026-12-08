@@ -1,0 +1,37 @@
+# Staging: same image as production, its own container, data and .env. Deployed by deploy/isitfast-release
+# from GitHub pre-releases. Run from the staging directory (paths below are relative to it):
+#   docker compose --project-directory . -f deploy/compose.staging.yml up -d
+#
+# - data/app.db is a fresh copy of production's at every staging deploy; the large read-only datasets
+#   (Ookla, carriers, basemap) are symlinks into production's data dir, mounted read-only at /proddata.
+# - Only the web server runs: no weekly ingests or backups (those belong to production).
+# - .env is staging's own (CANONICAL_HOST=staging host, ORIGIN_SECRET empty: the host is gated at the edge).
+name: isitfast-staging
+services:
+  isitfast-staging:
+    build: .
+    image: isitfast-staging:latest
+    container_name: isitfast-staging
+    restart: unless-stopped
+    entrypoint: ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers",
+                 "--forwarded-allow-ips=*", "--workers", "1"]
+    environment:
+      - DATA_DIR=/data
+      - IP_SALT=${IP_SALT:-change-me}
+      - RECEIPT_KEY=${RECEIPT_KEY:-}
+      - METRICS_TOKEN=${METRICS_TOKEN:-}
+      - ORIGIN_SECRET=${ORIGIN_SECRET:-}
+      - GOOGLE_MAPS_KEY=${GOOGLE_MAPS_KEY:-}
+      - GOOGLE_MAP_ID=${GOOGLE_MAP_ID:-}
+      - CANONICAL_HOST=${CANONICAL_HOST:-}
+    volumes:
+      - ./data:/data
+      - ../isitfast/data:/proddata:ro
+    networks:
+      - proxy
+    mem_limit: 512m
+
+networks:
+  proxy:
+    name: nginx-proxy-manager_proxy-network
+    external: true

@@ -1,0 +1,145 @@
+#!/usr/bin/env bash
+# isitfast release deployer. Runs on the server; CI never gets a shell.
+#
+# Installed as the forced command of the CI deploy keys in ~/.ssh/authorized_keys, one key per environment:
+#   command="$HOME/bin/isitfast-release --only staging",restrict,from="<runner-ip>" ssh-ed25519 AAAA... ci-staging
+#   command="$HOME/bin/isitfast-release --only production",restrict,from="<runner-ip>" ssh-ed25519 AAAA... ci-prod
+# CI sends:   deploy <staging|production> <tag> <commit-sha>
+# By hand:    isitfast-release deploy staging v1.2.0-rc.1 <sha>   |   isitfast-release status
+#
+# What a deploy does:
+#   1. fetches the tag from GitHub and checks it points at the commit CI tested,
+#   2. backs up the current tree (no data, no .env),
+#   3. replaces the tree with that commit (data/, .env and git-ignored app/local_* are kept),
+#   4. staging only: fresh copy of production's app.db; large read-only datasets are linked, not copied,
+#   5. rebuilds, waits for the container to be healthy and to report the new release on /healthz,
+#   6. on any failure restores the backup and rebuilds it, then exits non-zero.
+set -euo pipefail
+umask 022
+
+REPO_URL="${ISITFAST_REPO_URL:-https://github.com/asispan/isitfast.git}"
+ROOT="${ISITFAST_ROOT:-$HOME/docker-services}"
+STATE="${ISITFAST_STATE:-$HOME/isitfast-releases}"
+KEEP_BACKUPS=10
+
+die() { echo "isitfast-release: $*" >&2; exit 2; }
+log() { echo "[$(date -u +%H:%M:%S)] $*"; }
+
+ONLY=""
+if [ "${1:-}" = "--only" ]; then ONLY="${2:-}"; shift 2; fi
+# Forced-command mode: the request comes from SSH_ORIGINAL_COMMAND, never from the client's shell.
+if [ -n "${SSH_ORIGINAL_COMMAND+x}" ]; then
+  read -r -a ARGS <<< "$SSH_ORIGINAL_COMMAND"
+else
+  ARGS=("$@")
+fi
+
+mkdir -p "$STATE/backups"
+touch "$STATE/deploys.log"
+
+if [ "${ARGS[0]:-}" = "status" ] && [ "${#ARGS[@]}" -eq 1 ]; then
+  tail -n 20 "$STATE/deploys.log"; exit 0
+fi
+[ "${#ARGS[@]}" -eq 4 ] && [ "${ARGS[0]}" = "deploy" ] || die "usage: deploy <staging|production> <tag> <sha> | status"
+ENV="${ARGS[1]}" TAG="${ARGS[2]}" SHA="${ARGS[3]}"
+
+[[ "$ENV" =~ ^(staging|production)$ ]] || die "unknown environment"
+[ -z "$ONLY" ] || [ "$ENV" = "$ONLY" ] || die "this key may only deploy to $ONLY"
+[[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || die "sha must be a full 40-character commit id"
+if [ "$ENV" = "production" ]; then
+  [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "production takes final release tags only (vX.Y.Z)"
+else
+  [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "bad tag"
+fi
+
+case "$ENV" in
+  production) DIR="$ROOT/isitfast";         CNAME=isitfast;         COMPOSE=(docker compose) ;;
+  staging)    DIR="$ROOT/isitfast-staging"; CNAME=isitfast-staging; COMPOSE=(docker compose --project-directory . -f deploy/compose.staging.yml) ;;
+esac
+[ -f "$DIR/.env" ] || die "$DIR/.env missing (one-time setup not done)"
+
+exec 9>"$STATE/.lock"
+flock -w 900 9 || die "another deploy is still running"
+
+# 1. the exact commit behind the tag
+[ -d "$STATE/repo.git" ] || git clone -q --bare "$REPO_URL" "$STATE/repo.git"
+git -C "$STATE/repo.git" fetch -q --force --prune origin '+refs/tags/*:refs/tags/*' '+refs/heads/main:refs/heads/main'
+GOT="$(git -C "$STATE/repo.git" rev-parse --verify -q "refs/tags/$TAG^{commit}" || true)"
+[ "$GOT" = "$SHA" ] || die "tag $TAG points at ${GOT:-nothing}, CI tested $SHA"
+
+# 2. backup of what is running now
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+BACKUP="$STATE/backups/$ENV-$TS.tar.gz"
+if [ -d "$DIR/app" ]; then
+  tar czf "$BACKUP" -C "$DIR" --exclude=./data --exclude='./.env' --exclude='./.env.*' .
+  log "backup: $BACKUP"
+else
+  BACKUP=""
+fi
+
+SRC="$(mktemp -d)"
+trap 'rm -rf "$SRC"' EXIT
+
+sync_tree() {  # $1 = source dir; keeps data, env files and git-ignored local modules
+  rsync -a --delete \
+    --filter='P /data/' --filter='P /.env' --filter='P /.env.*' --filter='P /app/local_*' \
+    --exclude='/.git/' "$1/" "$DIR/"
+}
+
+refresh_staging_data() {
+  local prod="$ROOT/isitfast/data" d="$DIR/data"
+  sudo -n mkdir -p "$d"
+  sudo -n rm -f "$d/app.db.new"
+  sudo -n sqlite3 "$prod/app.db" ".backup '$d/app.db.new'"
+  (cd "$DIR" && "${COMPOSE[@]}" stop >/dev/null 2>&1) || true
+  sudo -n rm -f "$d/app.db-wal" "$d/app.db-shm"
+  sudo -n mv -f "$d/app.db.new" "$d/app.db"
+  # Large datasets are read-only for the app: link them to production's copies (mounted at /proddata:ro).
+  local f
+  for f in ookla.db carriers.db anubhav.db basemap; do
+    if [ -e "$prod/$f" ]; then sudo -n rm -rf "$d/$f"; sudo -n ln -sfn "/proddata/$f" "$d/$f"; fi
+  done
+  sudo -n chown -h -R 10001 "$d"
+  log "staging data: app.db copied from production ($(du -h "$d/app.db" | cut -f1))"
+}
+
+up_and_check() {  # $1 = expected release tag ("" = any)
+  (cd "$DIR" && "${COMPOSE[@]}" up -d --build --remove-orphans)
+  local i s rel=""
+  for i in $(seq 1 60); do
+    s="$(docker inspect -f '{{.State.Health.Status}}' "$CNAME" 2>/dev/null || echo missing)"
+    [ "$s" = "healthy" ] && break
+    sleep 3
+  done
+  [ "$s" = "healthy" ] || { log "container $CNAME is $s"; docker logs --tail 30 "$CNAME" || true; return 1; }
+  rel="$(docker exec "$CNAME" python -c 'import json,urllib.request;print(json.load(urllib.request.urlopen("http://127.0.0.1:8000/healthz",timeout=5)).get("release") or "")')"
+  [ -z "$1" ] || [ "$rel" = "$1" ] || { log "healthz reports release '$rel', expected '$1'"; return 1; }
+  log "$CNAME healthy, release ${rel:-unknown}"
+}
+
+rollback() {
+  log "deploy failed; rolling back"
+  if [ -n "$BACKUP" ]; then
+    local old; old="$(mktemp -d)"
+    tar xzf "$BACKUP" -C "$old"
+    sync_tree "$old"; rm -rf "$old"
+    up_and_check "" || log "ROLLBACK ALSO FAILED: fix by hand"
+  fi
+  echo "$TS $ENV $TAG $SHA FAILED" >> "$STATE/deploys.log"
+  exit 1
+}
+
+# 3. new tree
+git -C "$STATE/repo.git" archive "$SHA" | tar -x -C "$SRC"
+echo "$TAG" > "$SRC/web/release.txt"
+sync_tree "$SRC"
+log "tree: $TAG ($SHA) -> $DIR"
+
+# 4-5. build first (old container keeps serving), then switch
+(cd "$DIR" && "${COMPOSE[@]}" build -q) || rollback
+[ "$ENV" = "staging" ] && { refresh_staging_data || rollback; }
+up_and_check "$TAG" || rollback
+
+echo "$TS $ENV $TAG $SHA ok" >> "$STATE/deploys.log"
+ls -1t "$STATE/backups/$ENV-"*.tar.gz 2>/dev/null | tail -n +$((KEEP_BACKUPS + 1)) | xargs -r rm -f
+log "deployed $TAG to $ENV"
