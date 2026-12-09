@@ -145,25 +145,6 @@ Load, measured locally (M4 laptop, 3 workers, prod data copy): ~650–700 mixed 
 connections with zero errors; throughput falls to ~300 req/s at 64–128 connections (one dropped
 connection at 128). In production most reads are Cloudflare cache hits and never reach the origin.
 
-## Limitations (honest)
-
-* Ookla open data is **all carriers combined** and tile-level; it is not the cafe's indoor reality. Per-carrier and
-  per-venue numbers exist only once people test there.
-* The browser test measures to Cloudflare's edge (our Worker) with 6 parallel download / 4 upload connections over a
-  timed window (mobile data: 4/3, capped ~75 MB down + ~25 MB up), warm-up discarded, trimmed mean, like
-  Speedtest/fast.com. On a congested mobile hotspot it read ↓72.7 / ↑25.2 Mbps vs macOS `networkQuality`
-  ↓70.3 / ↑33.2. Results still vary by server choice (Speedtest often picks a server inside the ISP's network).
-* Network type (WiFi vs mobile) is user-selected (auto-guessed on Android Chrome).
-* A tested Google place's pin sits where its first test was run, which can be up to ~50 m from Google's own icon.
-* Location is client-reported: the 50 m rule stops honest mistakes, not a determined spoofer. Receipts bound
-  the claimed *speed*, not *where* the test ran. Tests that fell back to speed.cloudflare.com are unverified.
-  Widening the range by reported accuracy (up to 150 m) lets laptops test, at the cost of accepting some
-  tests from up to ~200 m away; those are labelled approximate.
-* "Test where I am" lists our places plus Google's nearby POIs; indoors, GPS often can't tell neighbouring
-  shops apart, so the visitor picks the place.
-* Single server + SQLite: fine far beyond today's traffic (reads are edge-cached), but writes are serialised;
-  `/api/metrics` (db_error:locked, loop lag) shows when that starts to matter.
-
 ## Licence
 
 Code: [GNU AGPL-3.0](LICENSE). If you run a modified version as a network service, you must offer its source to
