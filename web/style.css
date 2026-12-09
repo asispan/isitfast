@@ -312,7 +312,7 @@ body.hero-on .here-btn { display: none; }
   .here-l, .here-r { display: none; }
   .here-m { display: inline; }
   .chip-toggle { height: 38px; }
-  /* the sheet's top edge moves (not a transform), so its bottom — and the pinned test action — stays on screen */
+  /* the sheet's top edge moves (not a transform), so its bottom - and the pinned test action - stays on screen */
   .sidebar { position: fixed; left: 0; right: 0; bottom: 0; top: 100dvh; width: auto; max-height: none; display: flex; visibility: hidden; border-radius: 24px 24px 0 0; border-top: 0; box-shadow: 0 -4px 24px rgba(27,26,23,.12); transition: top .32s cubic-bezier(.2,.8,.2,1), visibility 0s .32s; }
   .sidebar.open { top: calc(100dvh - var(--sheet-half)); visibility: visible; transition: top .32s cubic-bezier(.2,.8,.2,1); }
   body.sheet-full .sidebar.open { top: 0; border-radius: 0; padding-top: calc(env(safe-area-inset-top) + 124px); }

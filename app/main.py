@@ -1,10 +1,10 @@
-"""isitfast.cloud — API + static site.
+"""isitfast.cloud - API + static site.
 
 Data:
-  * places      — cafes & coworking spaces from OpenStreetMap (Overpass), cached per grid cell
-  * ookla.db    — Ookla Open Data quarterly zoom-16 tiles (mobile + fixed), see ookla_ingest.py
-  * tests       — community speed tests run in-browser at a place (wifi or cellular, per carrier)
-  * carriers.db — M-Lab city x carrier averages (mlab_ingest.py)
+  * places - cafes & coworking spaces from OpenStreetMap (Overpass), cached per grid cell
+  * ookla.db - Ookla Open Data quarterly zoom-16 tiles (mobile + fixed), see ookla_ingest.py
+  * tests - community speed tests run in-browser at a place (wifi or cellular, per carrier)
+  * carriers.db - M-Lab city x carrier averages (mlab_ingest.py)
 """
 import asyncio
 import collections
@@ -447,7 +447,7 @@ def parse_bbox(bbox: str) -> tuple[float, float, float, float]:
     if not all(math.isfinite(v) for v in (s, w, n, e)) or not (-90 <= s < n <= 90 and -180 <= w < e <= 180):
         raise HTTPException(400, "bbox must be south,west,north,east with south<north and west<east")
     if n - s > MAX_BBOX_DEG or e - w > MAX_BBOX_DEG:
-        raise HTTPException(413, "Area too large — zoom in")
+        raise HTTPException(413, "Area too large - zoom in")
     return s, w, n, e
 
 
@@ -679,7 +679,7 @@ def adopt(c: sqlite3.Connection, pid: str, spot: "SpotIn | None", at: tuple[floa
     now = int(time.time())
     if G_ID_RE.match(pid):
         if not spot or not at:
-            raise HTTPException(422, "Couldn't locate this place — reopen it and try again.")
+            raise HTTPException(422, "Couldn't locate this place - reopen it and try again.")
         row = (pid, None, "place", at[0], at[1], quadkey(at[0], at[1]), "{}", ADOPTED, now)
     elif OSM_ID_RE.match(pid):
         el = osm_element(pid)
@@ -788,11 +788,11 @@ def check_distance(lat: float, lon: float, acc: float | None, p) -> float:
     slack = min(acc or 0, MAX_ACC_SLACK_M)
     if dist > MAX_TEST_DISTANCE_M + slack:
         rough = f" (your location is only accurate to ±{acc:.0f} m)" if acc and acc > PRECISE_ACC_M else ""
-        raise HTTPException(422, f"You seem to be {dist:.0f} m away{rough} — tests must be run at the place.")
+        raise HTTPException(422, f"You seem to be {dist:.0f} m away{rough} - tests must be run at the place.")
     return dist
 
 
-# sid|dir|bytes|t0|t1[|rid]|sig — rid is a per-response id (receipts without it are from the first Worker
+# sid|dir|bytes|t0|t1[|rid]|sig - rid is a per-response id (receipts without it are from the first Worker
 # version, where parallel responses could share a t0 because Workers' clock only advances on I/O).
 RECEIPT_RE = re.compile(r"^([0-9a-f]{16})\|([du])\|(\d{1,10})\|(\d{13})\|(\d{13})(?:\|([0-9a-f]{8}))?\|([0-9a-f]{32})$")
 
@@ -812,7 +812,7 @@ def check_receipts(receipts: list[str], nonce: str, iat: int, down: float, up: f
 
     def reject(why: str):
         metric("receipt_fail", why)
-        raise HTTPException(403, "Couldn't verify this test — please run it again.")
+        raise HTTPException(403, "Couldn't verify this test - please run it again.")
 
     ups: list[tuple[int, int, int]] = []
     lo, hi = iat * 1000 - 60_000, int(time.time() * 1000) + 60_000
@@ -856,7 +856,7 @@ def check_receipts(receipts: list[str], nonce: str, iat: int, down: float, up: f
         metric("receipt_fail", "bound_down" if down > down_bound * RECEIPT_SLACK + 2 else "bound_up")
         print(f"[receipts] over bound: claimed {down:.1f}/{up:.1f} Mbps, proven {down_bound:.1f}/{up_bound:.1f} "
               f"({down_bytes}/{up_bytes} B, windows {down_win}/{up_win} ms, {len(downs)} down responses)", flush=True)
-        raise HTTPException(403, "This result doesn't match the data transferred — please run it again.")
+        raise HTTPException(403, "This result doesn't match the data transferred - please run it again.")
     return {"down_bytes": down_bytes, "up_bytes": up_bytes, "down_bound": round(down_bound, 1), "up_bound": round(up_bound, 1)}
 
 
@@ -880,7 +880,7 @@ def test_start(pid: str, s: StartIn, req: Request):
             if G_ID_RE.match(pid) and (s.accuracy_m or 0) > PRECISE_ACC_M:
                 # The first test pins a Google place where the tester stands, so it needs a precise fix.
                 metric("test_reject", "coarse_new_place")
-                raise HTTPException(422, f"Your location is only accurate to ±{s.accuracy_m:.0f} m — too rough to put "
+                raise HTTPException(422, f"Your location is only accurate to ±{s.accuracy_m:.0f} m - too rough to put "
                                          "a new place on the map. Run this first test from your phone.")
             if s.spot:
                 check_distance(s.lat, s.lon, s.accuracy_m, {"lat": s.spot.lat, "lon": s.spot.lon, "kind": s.spot.kind})
@@ -917,16 +917,16 @@ def add_test(pid: str, t: TestIn, req: Request):
     asn = asn or int(os.environ.get("DEV_ASN", "0")) or None  # local development only; unset in production
     if not asn:
         metric("test_reject", "no_asn")
-        raise HTTPException(422, "Couldn't identify your network — please try again.")
+        raise HTTPException(422, "Couldn't identify your network - please try again.")
     tok = read_token(t.token)
     now = int(time.time())
     if not tok or tok[0] != pid:
         metric("test_reject", "bad_token")
-        raise HTTPException(403, "This test wasn't started here — please run it again.")
+        raise HTTPException(403, "This test wasn't started here - please run it again.")
     _, iat, nonce = tok
     if now - iat < MIN_TEST_S or now - iat > TOKEN_TTL_S:
         metric("test_reject", "timing")
-        raise HTTPException(403, "This test took too long or too little time — please run it again.")
+        raise HTTPException(403, "This test took too long or too little time - please run it again.")
     verified = 0
     if t.receipts and RECEIPT_KEY:
         try:
@@ -1101,7 +1101,7 @@ def nominatim_slot() -> None:
         slot = max(now_ms, (r["at"] if r else 0) + NOMINATIM_GAP_MS)
         if slot - now_ms > 2000:
             c.execute("ROLLBACK")
-            raise HTTPException(429, "Search is busy — try again in a moment.")
+            raise HTTPException(429, "Search is busy - try again in a moment.")
         c.execute("INSERT OR REPLACE INTO jobs VALUES ('nominatim_ms', ?)", (slot,))
         c.execute("COMMIT")
     finally:
@@ -1266,7 +1266,7 @@ def hotspot():
 @app.get("/qr.svg")
 def qr_svg(request: Request, p: str | None = Query(default=None, max_length=310), r: str = Query(default="qr", max_length=32)):
     """QR for a place link (/p/<id>?r=..) or, without p, for the "test where I am" flow on the phone."""
-    import segno  # noqa: PLC0415 — only this route needs it
+    import segno  # noqa: PLC0415 - only this route needs it
 
     ref = analytics.clean_ref(r) or "qr"
     if p is not None and not PID_RE.match(p):
@@ -1282,7 +1282,7 @@ def qr_svg(request: Request, p: str | None = Query(default=None, max_length=310)
 def sqlite_error(_req: Request, exc: sqlite3.OperationalError):
     kind = "locked" if "locked" in str(exc) else "busy" if "busy" in str(exc) else "other"
     metric("db_error", kind)
-    return JSONResponse({"detail": "Busy — please try again in a moment."}, status_code=503)
+    return JSONResponse({"detail": "Busy - please try again in a moment."}, status_code=503)
 
 
 @app.get("/api/meta")
@@ -1399,12 +1399,12 @@ GOOGLE_MAP_ID = os.environ.get("GOOGLE_MAP_ID", "") or "DEMO_MAP_ID"
 def _index_html(_stamp: tuple) -> str:
     with open(os.path.join(WEB_DIR, "index.html"), encoding="utf-8") as f:
         html = f.read()
-    safe = lambda v: re.sub(r"[^A-Za-z0-9_-]", "", v)  # noqa: E731 — keys/map ids are [A-Za-z0-9_-]
+    safe = lambda v: re.sub(r"[^A-Za-z0-9_-]", "", v)  # noqa: E731 - keys/map ids are [A-Za-z0-9_-]
     return (html.replace("__GOOGLE_MAPS_KEY__", safe(GOOGLE_MAPS_KEY)).replace("__GOOGLE_MAP_ID__", safe(GOOGLE_MAP_ID))
             )
 
 
-SITE_TITLE = "isitfast — is the cafe's WiFi fast enough to work from?"
+SITE_TITLE = "isitfast - is the cafe's WiFi fast enough to work from?"
 SITE_DESC = ("Real WiFi and Jio/Airtel/Vi speeds at Bengaluru cafes and coworking spaces, tested by people who were "
              "sitting there. Know if the WiFi can survive your standup, before you order. Free, no app, no login.")
 
@@ -1490,7 +1490,7 @@ def place_page_parts(pid: str, request: Request | None) -> dict | None:
     if not place["name"]:
         title = "WiFi & mobile data speeds here · isitfast"
     elif groups:
-        title = f"{short} — WiFi & mobile data speeds · isitfast"
+        title = f"{short} - WiFi & mobile data speeds · isitfast"
     else:  # no venue test: say so, so the title never reads as a WiFi measurement
         title = f"{short}: mobile data nearby, WiFi not tested yet · isitfast"
     desc = _headline(groups, local, name)
@@ -1573,7 +1573,7 @@ def build_snapshot() -> dict:
         a["indexable"] = a["n_places"] >= seo.AREA_MIN_PLACES and seo.trai_ok(a["local"])
         a["line"] = seo.area_line(a)
         venues = [{"id": e["id"], "name": e["name"], "kind": e["kind"]} for e in a["places"]]
-        # Leagues: strictly the groups group_stats() already called rankable — nothing is re-derived here.
+        # Leagues: strictly the groups group_stats() already called rankable - nothing is re-derived here.
         a["venue_ranks"], a["venue_rank_lookup"] = seo.rank_area_venues(venues, gmap)
         a["fastest_rows"] = seo.rank_area_mobile(venues, gmap)
         a["fastest_ok"] = len(a["fastest_rows"]) >= 2  # a league of one is not a ranking: noindex instead
@@ -1603,7 +1603,7 @@ def _rebuild() -> None:
     global _snap, _snap_building
     try:
         _snap = build_snapshot()
-    except Exception as ex:  # noqa: BLE001 — a broken rebuild must never take pages down
+    except Exception as ex:  # noqa: BLE001 - a broken rebuild must never take pages down
         print(f"[snapshot] failed: {ex!r}", flush=True)
         metric("snapshot_error", type(ex).__name__)
         base = _snap or EMPTY_SNAPSHOT

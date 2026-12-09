@@ -29,7 +29,7 @@ between mobile download (ring = area average) and community WiFi (solid = tested
 
 ```
 Cloudflare (proxied; transform rule → x-visitor-asn; cache rule: GET /api/places/* respects origin headers)
-  ├─ speed.isitfast.cloud  Worker (speed-worker/) — /__down, /__up with HMAC-signed byte receipts
+  ├─ speed.isitfast.cloud  Worker (speed-worker/) - /__down, /__up with HMAC-signed byte receipts
   └─ reverse proxy → container `isitfast` :8000 (WEB_WORKERS uvicorn processes, default 3)
        FastAPI + SQLite (/data volume)
          app.db        places, community tests, test tokens, caches (ASN, geocode), metrics, job stamps
@@ -46,11 +46,11 @@ Cloudflare (proxied; transform rule → x-visitor-asn; cache rule: GET /api/plac
 most of them. A new test bumps only its tile's revision. Place cards (`/api/places/{id}`) are cached 30 s;
 after your own test the client bypasses with `?fresh=`. No request ever calls Overpass.
 
-**Write path (verified).** `POST /api/places/{id}/test-start` checks you are in range — within 50 m of the
+**Write path (verified).** `POST /api/places/{id}/test-start` checks you are in range - within 50 m of the
 place, widened by the device's reported accuracy up to 150 m, because laptops locate by WiFi and often report
 ±100–150 m; tests reported at worse than ±50 m are stored with that accuracy and shown as approximate, and the
 first test at a Google place (which pins it where you stand) needs ±50 m or better. It rate-limits per
-connection (60 starts / 30 tests per hour, 20 per place — sized for a coworking space behind one NAT
+connection (60 starts / 30 tests per hour, 20 per place - sized for a coworking space behind one NAT
 address), creates the place if it was only being
 previewed, and returns a single-use HMAC token + session id. The browser tests against our Worker, which
 signs a cumulative receipt every 4 MiB of download and one per upload. `POST …/tests` needs the token
@@ -106,7 +106,7 @@ Areas refresh with the weekly OSM seed, or on demand with `python -m app.areas [
 `sha256(daily salt + IP + user agent)`; the salt is random, lives only in `app.db` and is deleted when the IST
 day ends, so visits can't be linked across days, even by us. Events keep a whitelisted set of short properties
 (reason, accuracy/distance *buckets*, network, share channel) and the `?r=` attribution code of the link the
-visitor came in on — never coordinates or place ids. Kept 400 days. `GET /api/stats?days=7` (same token)
+visitor came in on - never coordinates or place ids. Kept 400 days. `GET /api/stats?days=7` (same token)
 returns visitors, engaged (opened a place), testers and sharers per day and per `?r=` source, plus location
 gate failures by reason/device/accuracy; `/stats.html` renders it.
 

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex" />
-  <title>Launch stats — isitfast.cloud</title>
+  <title>Launch stats - isitfast.cloud</title>
   <style>
     body { font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; color: #1B1A17; background: #FBFAF7; max-width: 980px; margin: 24px auto; padding: 0 20px; }
     h1 { font-size: 22px; margin: 0 0 4px; } h2 { font-size: 15px; margin: 28px 0 8px; }
@@ -33,7 +33,7 @@
       e.preventDefault();
       const out = document.getElementById("out");
       const r = await fetch(`/api/stats?days=${document.getElementById("days").value}`, { headers: { "x-metrics-token": tok.value } });
-      if (!r.ok) { out.innerHTML = `<p class="err">HTTP ${r.status} — wrong or missing token?</p>`; return; }
+      if (!r.ok) { out.innerHTML = `<p class="err">HTTP ${r.status} - wrong or missing token?</p>`; return; }
       const s = await r.json(), t = s.total;
       out.innerHTML = `
         <div class="kpis">

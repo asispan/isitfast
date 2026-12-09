@@ -13,7 +13,7 @@
      are counted as they arrive (download) / leave (upload), sampled every 250 ms.
      The TCP slow-start warm-up is discarded, then the slowest 30% and fastest 10%
      of the remaining samples are trimmed and the rest averaged.
-     A single sequential connection — what this file used to do — badly
+     A single sequential connection - what this file used to do - badly
      under-reads high-latency or lossy links (mobile data, hotspots).
 
    Returns { down_mbps, up_mbps, ping_ms, jitter_ms, asn, colo }. */
@@ -61,7 +61,7 @@
   }
 
   function serverMs(res) {
-    // e.g. "cfSpeedEdge;dur=4, cfSpeedWorker;dur=20" — both are time spent inside Cloudflare, not on the wire.
+    // e.g. "cfSpeedEdge;dur=4, cfSpeedWorker;dur=20" - both are time spent inside Cloudflare, not on the wire.
     return [...(res.headers.get("server-timing") || "").matchAll(/dur=([\d.]+)/g)].reduce((s, m) => s + parseFloat(m[1]), 0);
   }
 

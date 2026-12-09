@@ -1,6 +1,6 @@
 """Self-hosted basemap: vector tiles from a local PMTiles archive + style, fonts and sprites.
 
-The archive (OpenMapTiles schema, built with Planetiler — same schema as OpenFreeMap, so the map style
+The archive (OpenMapTiles schema, built with Planetiler - same schema as OpenFreeMap, so the map style
 and the "tap any POI" OSM-id decoding keep working) lives at $DATA_DIR/basemap/india.pmtiles.
 Tiles are served as ordinary /basemap/tiles/{z}/{x}/{y}.pbf URLs: small, identical for every visitor and
 cached at the CDN, instead of browser range requests into a 2 GB file the CDN cannot cache.

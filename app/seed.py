@@ -60,7 +60,7 @@ async def seed_bbox(name: str, s: float, w: float, n: float, e: float) -> None:
         if len(places) >= 0.7 * len(have):
             c.executemany("UPDATE places SET gone_at=? WHERE id=?", [(now, r["id"]) for r in gone])
         else:
-            print(f"[{name}] only {len(places)} of {len(have)} places returned — not marking any as gone", flush=True)
+            print(f"[{name}] only {len(places)} of {len(have)} places returned - not marking any as gone", flush=True)
             gone = []
         c.executemany(f"INSERT OR REPLACE INTO places ({PLACE_COLS}) VALUES (?,?,?,?,?,?,?,?,?)", rows)
         c.executemany("INSERT OR REPLACE INTO cells VALUES (?,?,?)", [(k, now, counts.get(k, 0)) for k in inside])
@@ -76,7 +76,7 @@ async def seed_split(name: str, s: float, w: float, n: float, e: float, depth: i
     except RuntimeError as ex:
         if depth >= 3:
             raise
-        print(f"[{name}] {ex} — splitting", flush=True)
+        print(f"[{name}] {ex} - splitting", flush=True)
         mid = round((s + n) / 2 / CELL) * CELL  # on a cell boundary, so every cell lies wholly in one half
         if not s < mid < n:
             mid = (s + n) / 2
@@ -102,7 +102,7 @@ async def main() -> None:
         await seed_split("bbox", *[float(x) for x in a.bbox.split(",")])
         return
     if a.if_older_days is not None and time.time() - last_run() < a.if_older_days * 86400:
-        print(f"[seed] last run {(time.time() - last_run()) / 86400:.1f} days ago — skipping", flush=True)
+        print(f"[seed] last run {(time.time() - last_run()) / 86400:.1f} days ago - skipping", flush=True)
         return
     for name in a.cities or CITIES:
         try:

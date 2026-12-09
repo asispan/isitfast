@@ -86,7 +86,7 @@ def main() -> None:
             have = {}
         latest = dt.datetime.strptime(months[-1][:8], "%Y%m%d").date().isoformat()
         if have.get("period_end_month") == latest and have.get("months") == str(a.months):
-            print(f"[mlab] {latest} already ingested — skipping", flush=True)
+            print(f"[mlab] {latest} already ingested - skipping", flush=True)
             return
 
     os.makedirs(DATA_DIR, exist_ok=True)
@@ -151,7 +151,7 @@ def main() -> None:
     db.commit()
     db.close()
     if len(out) < 10:  # a broken upstream month must not wipe the live table
-        raise SystemExit(f"[mlab] only {len(out)} rows — keeping the current carriers.db")
+        raise SystemExit(f"[mlab] only {len(out)} rows - keeping the current carriers.db")
     os.replace(build, DB)
     print(f"[mlab] wrote {len(out)} rows ({unmatched} unmatched cities)", flush=True)
 

@@ -74,7 +74,7 @@
     ({ Place, AutocompleteSuggestion, AutocompleteSessionToken, SearchNearbyRankPreference } = await google.maps.importLibrary("places"));
   } catch {
     track("pageview", { land: "map_error" });
-    $("#map").innerHTML = `<p class="map-err">Couldn't load the map — check your connection and reload.</p>`;
+    $("#map").innerHTML = `<p class="map-err">Couldn't load the map - check your connection and reload.</p>`;
     return;
   }
   const map = new GMap($("#map"), {
@@ -350,7 +350,7 @@
       if (!shown && !hinted) { hinted = true; toast("No places mapped here yet. Tap any cafe, restaurant or office on the map to test it.", 6000); }
       else hideToast();
     } catch {
-      toast("Couldn't load places — try again");
+      toast("Couldn't load places - try again");
     } finally { clearTimeout(slow); }
   }
 
@@ -414,7 +414,7 @@
         trackMe();
         flyTo(state.me.lat, state.me.lon, Math.max(zoom(), 16));
       },
-      () => (explicit ? toast("Location permission denied — search for a place instead") : firstViewFallback()),
+      () => (explicit ? toast("Location permission denied - search for a place instead") : firstViewFallback()),
       { enableHighAccuracy: true, timeout: 10000, maximumAge: 60000 }
     );
   }
@@ -538,7 +538,7 @@
   }
   addEventListener("popstate", () => { if (sidebar.classList.contains("open")) closePanel(true); });
   // The "Test internet speed" action is pinned to the bottom of the panel, and only shown while a place is
-  // open AND the device is within its test radius — you have to be there to test it.
+  // open AND the device is within its test radius - you have to be there to test it.
   const TEST_RADIUS_M = 50;
   const distM = (a, b) => {
     const R = 6371000, rad = Math.PI / 180;
@@ -769,7 +769,7 @@
     if (!cands.length) return `<section class="sec">
         <h3 class="sec-h">${ic("flag")}No WiFi test yet</h3>
         <p class="muted">${p.residential
-          ? `Be the first to test ${esc(p.name)} — it takes 20 seconds and helps neighbours and anyone moving in compare providers.`
+          ? `Be the first to test ${esc(p.name)} - it takes 20 seconds and helps neighbours and anyone moving in compare providers.`
           : `Be the first: a 20-second test, run while you're at ${esc(p.name)}. It puts this ${venueNoun(p.kind)} on the map for everyone looking for fast internet.`}</p>
         <button class="btn primary wide in-range-only" id="first-test" type="button">${SPEED_IC}Run the first speed test (20 s)</button>
         <p class="range-note out-range-only">${ic("pin")}You need to be here (within ${radiusFor(p)} m) to run a test.</p>
@@ -829,7 +829,7 @@
         ? `Place details from Google Maps. Speeds are from visitors who tested here.`
         : p.osm_url
         ? `Place data © <a href="${p.osm_url}" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Wrong or missing? <a href="${p.osm_url}" target="_blank" rel="noopener">Edit on OSM</a>.`
-        : `Named by a visitor — not on OpenStreetMap yet. <a href="https://www.openstreetmap.org/#map=19/${p.lat}/${p.lon}" target="_blank" rel="noopener">Add it on OSM</a>.`}
+        : `Named by a visitor - not on OpenStreetMap yet. <a href="https://www.openstreetmap.org/#map=19/${p.lat}/${p.lon}" target="_blank" rel="noopener">Add it on OSM</a>.`}
         Area speeds: <a href="https://www.ookla.com/ookla-for-good/open-data" target="_blank" rel="noopener">Speedtest® by Ookla® Open Data</a> (CC BY-NC-SA 4.0). <a href="/about.html">About & sources</a></p>
     `;
   }
@@ -920,16 +920,16 @@
       : `Location is blocked for ${location.hostname}. Allow it from the icon next to the address bar (on a Mac, also System Settings → Privacy & Security → Location Services → your browser), or test from your phone:`);
     if (err && err.code === 3) return new GateError("timeout", isTouch
       ? "Finding your location took too long. Step near a window or turn on precise location, then try again."
-      : "Finding your location took too long. Laptops locate themselves using WiFi — make sure WiFi is on, or test from your phone:");
+      : "Finding your location took too long. Laptops locate themselves using WiFi - make sure WiFi is on, or test from your phone:");
     return new GateError("unavailable", isTouch
       ? "Couldn't get your location. Turn on location (GPS) for your browser, then try again."
-      : "Couldn't get your location. Laptops locate themselves using WiFi — make sure WiFi is on, or test from your phone:");
+      : "Couldn't get your location. Laptops locate themselves using WiFi - make sure WiFi is on, or test from your phone:");
   }
   // Checks the server repeats; done here first so the visitor gets the reason without a round trip.
   function checkGate(p, me) {
     const d = distM(me, p), acc = me.acc || 0;
-    if (acc > MAX_ACC_SLACK_M) return new GateError("coarse", `Your device only knows where it is to within ±${Math.round(acc)} m — too rough to confirm you're at ${esc(p.name)}.${isTouch ? " Turn on precise location and try again." : " Phones are accurate to a few metres; test from your phone:"}`);
-    if (p.google && p.preview && acc > PRECISE_ACC_M) return new GateError("coarse_new", `This would be the first test at ${esc(p.name)}, which pins it where you're standing — your location (±${Math.round(acc)} m) is too rough for that.${isTouch ? " Turn on precise location and try again." : " Run the first test from your phone:"}`);
+    if (acc > MAX_ACC_SLACK_M) return new GateError("coarse", `Your device only knows where it is to within ±${Math.round(acc)} m - too rough to confirm you're at ${esc(p.name)}.${isTouch ? " Turn on precise location and try again." : " Phones are accurate to a few metres; test from your phone:"}`);
+    if (p.google && p.preview && acc > PRECISE_ACC_M) return new GateError("coarse_new", `This would be the first test at ${esc(p.name)}, which pins it where you're standing - your location (±${Math.round(acc)} m) is too rough for that.${isTouch ? " Turn on precise location and try again." : " Run the first test from your phone:"}`);
     if (d > reachM(acc)) return new GateError("too_far", `You're about ${d < 1000 ? `${Math.round(d / 10) * 10} m` : `${(d / 1000).toFixed(1)} km`} from ${esc(p.name)}${acc > PRECISE_ACC_M ? ` (your location is ±${Math.round(acc)} m)` : ""}. Tests only count within ${radiusFor(p)} m of the place, so results are real.`);
     return null;
   }
@@ -961,7 +961,7 @@
   }
   function sharePlace(p) {
     const best = p.wifi ? `WiFi here: ${fmt(p.wifi.down_mbps)}↓ / ${fmt(p.wifi.up_mbps)}↑ Mbps, tested ${ago(p.wifi.latest)}.` : "Internet speeds tested on site.";
-    const text = `${p.name} — ${best}`;
+    const text = `${p.name} - ${best}`;
     shareTo(navigator.share && isTouch ? "native" : "copy", text, p.id, p.name);
   }
 
@@ -980,7 +980,7 @@
       if (gate) throw gate;
       const here = { lat: pos.coords.latitude, lon: pos.coords.longitude, accuracy_m: pos.coords.accuracy };
       // An untested Google place has no stored location yet: send where Google puts it (checked against
-      // your position, not stored — the place is saved at your position).
+      // your position, not stored - the place is saved at your position).
       const spot = testPlace.google && testPlace.preview ? { lat: testPlace.lat, lon: testPlace.lon } : null;
       const sr = await fetch(`/api/places/${testPlace.id}/test-start`, {
         method: "POST", headers: { "content-type": "application/json" },
@@ -1018,7 +1018,7 @@
       if (!r.ok) throw new Error(body.detail && typeof body.detail === "string" ? body.detail : "Couldn't save the result.");
       track("test_complete", { net: body.network, verified: !!body.verified, approx: !!body.approx });
       setStatus("ok", body.network === "wifi" && network === "cellular"
-        ? `Saved as WiFi — ${clogo(body.carrier, "sm")}${esc(body.carrier)} is a broadband network, not mobile data. Thanks!`
+        ? `Saved as WiFi - ${clogo(body.carrier, "sm")}${esc(body.carrier)} is a broadband network, not mobile data. Thanks!`
         : `Saved. Thanks! Network: ${clogo(body.carrier, "sm")}${esc(body.carrier)}.${body.approx ? " Marked as approximate location." : ""}`);
       showShare(testPlace, { ...body, id: testPlace.id }, result, network);
       cancelBtn.hidden = true; tv.querySelector(".actions").classList.add("one");
@@ -1057,7 +1057,7 @@
     setMe(pos);
     trackMe();
     const me = state.me, acc = me.acc || 0;
-    if (acc > MAX_ACC_SLACK_M) return showHereError(new GateError("coarse", `Your device only knows where it is to within ±${Math.round(acc)} m — too rough to tell which place you're in.${isTouch ? " Turn on precise location and try again." : " Phones are accurate to a few metres; test from your phone:"}`), me);
+    if (acc > MAX_ACC_SLACK_M) return showHereError(new GateError("coarse", `Your device only knows where it is to within ±${Math.round(acc)} m - too rough to tell which place you're in.${isTouch ? " Turn on precise location and try again." : " Phones are accurate to a few metres; test from your phone:"}`), me);
     const reach = reachM(acc);
     flyTo(me.lat, me.lon, Math.max(zoom(), 17));
     const k = tileKey(me.lat, me.lon);

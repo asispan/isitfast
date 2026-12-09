@@ -62,7 +62,7 @@ def mbps(v: float) -> str:
 
 
 def city_key_for(lat: float, lon: float) -> str | None:
-    from .seed import CITIES  # noqa: PLC0415 — seed imports main, so import late
+    from .seed import CITIES  # noqa: PLC0415 - seed imports main, so import late
     for key, (s, w, n, e) in CITIES.items():
         if s <= lat <= n and w <= lon <= e:
             return key
@@ -266,7 +266,7 @@ def rank_for_place(lookup: dict, pid: str, groups: list[dict]) -> dict | None:
 
 def rank_line(entry: dict | None, area: str) -> str:
     """One quotable sentence: "Ranked #2 of 5 in Koramangala for WiFi (ACT Fibernet): 4 verified readings,
-    latest 4 Nov 2026." Empty until at least two places qualify — a league of one is not a ranking."""
+    latest 4 Nov 2026." Empty until at least two places qualify - a league of one is not a ranking."""
     if not entry or entry.get("n", 0) < 2:
         return ""
     return (f"Ranked #{entry['pos']} of {entry['n']} in {area} for {entry['label']}: "
@@ -321,7 +321,7 @@ def indexable(place: dict, groups: list[dict], residential: set[str], now: int |
     """A place page is indexed only with an OpenStreetMap name (Google rows keep none; names typed by visitors
     are unmoderated), a non-residential kind (homes stay out of search), not closed, plus either a verified on-site
     test in INDEX_DAYS or, for a cafe/coworking space, TRAI medians for its surroundings AND at least one fact
-    about the venue itself (address, hours, website, WiFi tag) — so no page is only a hexagon's numbers."""
+    about the venue itself (address, hours, website, WiFi tag) - so no page is only a hexagon's numbers."""
     now = int(now if now is not None else time.time())
     if not (place.get("name") and OSM_ID.match(place.get("id") or "") and place.get("kind") not in residential):
         return False
@@ -380,7 +380,7 @@ def trai_leader(rows: list[dict]) -> dict | None:
 def rank_areas_by_carrier(areas: list[dict], min_res: int = TRAI_MIN_RES) -> dict[str, dict]:
     """Per carrier: its neighbourhoods ranked by TRAI median download, finest hexagons only.
 
-    Only rows at `min_res` or finer take a position — a 7-20 km hexagon describes a district, not a
+    Only rows at `min_res` or finer take a position - a 7-20 km hexagon describes a district, not a
     neighbourhood, so it is dropped before ranking (it still shows in the area pages' own tables). Two areas
     carrying identical medians, uploads and test counts are the same hexagon borrowed twice: flagged
     `shared_hex`, and they share a position (1, 1, 3) rather than inventing an order between them.
@@ -438,7 +438,7 @@ def trai_table_html(local: dict | None, caption: str) -> str:
         return ""
     body = "".join(
         f"<tr><th scope=\"row\">{esc(r['carrier'])}</th><td>{mbps(r['down'])}</td>"
-        f"<td>{mbps(r['up']) if r['up'] is not None else '—'}</td><td>{r['tests']:,}</td>"
+        f"<td>{mbps(r['up']) if r['up'] is not None else '-'}</td><td>{r['tests']:,}</td>"
         f"<td>~{size_txt(r['across_km'])}"
         + (f" <small>(adjacent hexagon, centre ~{r['adjacent_m']:,} m away)</small>" if r["adjacent_m"] is not None else "")
         + "</td></tr>" for r in rows)
@@ -485,7 +485,7 @@ def place_summary_html(place: dict, where: str, groups: list[dict], site: str = 
         lt, v = g["latest"], g["verified"]
         med = (f"{mbps(v['down'])} / {mbps(v['up'])} <small>({v['readings']} reading{'s' if v['readings'] != 1 else ''}"
                + (f", range {mbps(v['down_min'])}–{mbps(v['down_max'])}, {fmt_date(v['first'])}–{fmt_date(v['last'])}"
-                  if v['readings'] > 1 else f", {fmt_date(v['last'])}") + ")</small>") if v else "—"
+                  if v['readings'] > 1 else f", {fmt_date(v['last'])}") + ")</small>") if v else " - "
         rows.append(
             f"<tr><th scope=\"row\">{esc(g['label'])}</th>"
             f"<td>{mbps(lt['down'])} / {mbps(lt['up'])}{'' if lt['verified'] else ' <small>(unverified)</small>'}</td>"
@@ -515,7 +515,7 @@ def place_summary_html(place: dict, where: str, groups: list[dict], site: str = 
         f"<li>Website: <a href=\"{esc(site)}\" rel=\"nofollow noopener\">{esc(site)}</a></li>"
         if site and site.startswith(("http://", "https://")) else "") + "</ul>" if facts or site else ""
     area_link = (f" · <a href=\"{esc(area['url'])}\">Cafes in {esc(area['name'])}</a>") if area else ""
-    stale_txt = (f" (stale — last verified test {fmt_date(stale)}, older than {WINDOW_DAYS} days)" if stale else "")
+    stale_txt = (f" (stale - last verified test {fmt_date(stale)}, older than {WINDOW_DAYS} days)" if stale else "")
     return (
         f"<article class=\"ssr\" id=\"ssr\"><h1>{esc(name)}</h1>"
         f"<p class=\"ssr-sub\">{esc(kind)}{' · ' + esc(where) if where else ''}</p>"
@@ -536,7 +536,7 @@ def home_summary_html(cities: list[dict], tested: list[dict]) -> str:
             f"<a href=\"{esc(a['url'])}\">{esc(a['name'])}</a>" for a in c["areas"][:12]) + "</li>" for c in cities)
     tested_items = "".join(
         f"<li><a href=\"/p/{esc(p['id'])}\">{esc(p['name'])}</a>"
-        f"{' — ' + esc(p['where']) if p['where'] else ''}: {esc(p['tested_line'])}</li>" for p in tested)
+        f"{' - ' + esc(p['where']) if p['where'] else ''}: {esc(p['tested_line'])}</li>" for p in tested)
     return (
         "<section class=\"ssr\" id=\"ssr\"><h2>Café and coworking WiFi and mobile data speeds</h2>"
         "<p>isitfast is a map of cafes and coworking spaces in India with the internet speeds that matter for "
@@ -668,7 +668,7 @@ def llms_txt(base: str, cities: list[dict], tested: list[dict], n_pages: int, n_
     if tested:
         lines += ["", "## Tested on site"]
         lines += [f"- [{md_safe(p['name'])}]({base}/p/{p['id']}?utm_source=llms)"
-                  f"{' — ' + md_safe(p['where']) if p['where'] else ''}: {p['tested_line']}" for p in tested]
+                  f"{' - ' + md_safe(p['where']) if p['where'] else ''}: {p['tested_line']}" for p in tested]
     return "\n".join(lines) + "\n"
 
 
@@ -811,7 +811,7 @@ def area_page(area: dict, city: dict, base: str, site: str = SITE) -> tuple[str,
     tested = [p for p in area["places"] if p.get("tested_line")]
     rest = [p for p in area["places"] if not p.get("tested_line")]
     li = lambda p: (f"<li><a href=\"/p/{esc(p['id'])}\">{esc(p['name'])}</a>"  # noqa: E731
-                    + (f" — {esc(p['tested_line'])}" if p.get("tested_line") else "")
+                    + (f" - {esc(p['tested_line'])}" if p.get("tested_line") else "")
                     + (" <small>(OSM lists WiFi, untested)</small>" if p.get("wifi_tag") and not p.get("tested_line") else "")
                     + "</li>")
     crumbs = [("isitfast", "/"), (cname, city["url"]), (name, "")]
@@ -895,7 +895,7 @@ def city_mobile_ranking_page(city: dict, base: str) -> tuple[str, str, str, str]
               + " Area medians, not measured at any one cafe.")
     desc = answer[:300]
     items = "".join(f"<li><a href=\"/in/{esc(city['key'])}/fastest-mobile-data/{esc(v['slug'])}\">{esc(v['name'])}</a>"
-                    f" — {v['n_areas']} neighbourhood{'s' if v['n_areas'] != 1 else ''}, highest median "
+                    f" - {v['n_areas']} neighbourhood{'s' if v['n_areas'] != 1 else ''}, highest median "
                     f"{mbps(v['rows'][0]['down'])} Mbps in {esc(v['rows'][0]['area'])}</li>" for v in carriers)
     table = "".join(
         f"<tr><th scope=\"row\"><a href=\"{esc(r['url'])}\">{esc(r['area'])}</a></th>"
@@ -933,7 +933,7 @@ def city_carrier_page(city: dict, slug: str, base: str) -> tuple[str, str, str, 
     title = f"{head} (TRAI MySpeed) · isitfast"
     top, period = rows[0], trai_period(rows)
     answer = (f"{name}: {cname}'s highest TRAI MySpeed median is in {top['area']}, {mbps(top['down'])} Mbps download "
-              f"and {mbps(top['up']) if top['up'] is not None else '—'} Mbps upload, from {top['tests']:,} area tests "
+              f"and {mbps(top['up']) if top['up'] is not None else '-'} Mbps upload, from {top['tests']:,} area tests "
               f"in a ~{size_txt(top['across_km'])} hexagon"
               f"{' (' + period + ')' if period else ''}. {v['n_areas']} neighbourhood"
               f"{'s have' if v['n_areas'] != 1 else ' has'} a hexagon at ~2.8 km or finer for {cname}. These are area "
@@ -947,7 +947,7 @@ def city_carrier_page(city: dict, slug: str, base: str) -> tuple[str, str, str, 
 
     table = "".join(
         f"<tr><th scope=\"row\">{r['pos']}</th><td><a href=\"{esc(r['url'])}\">{esc(r['area'])}</a>{mark(r)}</td>"
-        f"<td>{mbps(r['down'])}</td><td>{mbps(r['up']) if r['up'] is not None else '—'}</td><td>{r['tests']:,}</td>"
+        f"<td>{mbps(r['down'])}</td><td>{mbps(r['up']) if r['up'] is not None else '-'}</td><td>{r['tests']:,}</td>"
         f"<td>~{size_txt(r['across_km'])}</td></tr>" for r in rows)
     crumbs = [("isitfast", "/"), (name, city["url"]), ("Fastest mobile data", f"/in/{city['key']}/fastest-mobile-data"),
               (cname, "")]
@@ -996,7 +996,7 @@ def area_fastest_page(area: dict, city: dict, base: str, site: str = SITE,
                 "for every carrier are below.")
     if not rows:
         answer = (f"{name}, {cname}: no cafe has enough verified on-site mobile-data tests for a {label} ranking "
-                  "yet — a rank needs at least 3 verified readings of the same carrier on 2 different days from 2 "
+                  "yet - a rank needs at least 3 verified readings of the same carrier on 2 different days from 2 "
                   "different networks, and cafe WiFi is not ranked. Untested is not slow: the area's TRAI MySpeed "
                   "medians are below.")
     desc = answer[:300]

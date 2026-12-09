@@ -96,7 +96,7 @@ def nearest(areas: list[dict], lat: float, lon: float) -> dict | None:
 
 
 async def refresh(cities: list[str] | None = None) -> None:
-    from .main import OVERPASS, UA, db, init_db  # noqa: PLC0415 — main imports this module
+    from .main import OVERPASS, UA, db, init_db  # noqa: PLC0415 - main imports this module
     from .seed import CITIES  # noqa: PLC0415
     init_db()
     for city in cities or CITIES:

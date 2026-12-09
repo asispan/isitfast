@@ -1,4 +1,4 @@
-# India speed server — `speed-in.isitfast.cloud`
+# India speed server - `speed-in.isitfast.cloud`
 
 A second speed-test endpoint that runs in India, on a Google Cloud VM in Mumbai (`asia-south1-a`). It works exactly like the Cloudflare Worker in `../speed-worker` (`/__down`, `/__up`, the same signed byte receipts and the same `RECEIPT_KEY`), so the origin checks results from both in the same way.
 
@@ -7,7 +7,7 @@ A second speed-test endpoint that runs in India, on a Google Cloud VM in Mumbai 
 | Part | What |
 |---|---|
 | VM | `speed-in-1`, e2-medium (2 shared vCPU, 4 GB), Debian 12, Premium network tier, project `is-it-fast-asis` |
-| IP | static `34.93.251.178` (`speed-in`), DNS-only A record (not proxied — proxying would route it back through Cloudflare) |
+| IP | static `34.93.251.178` (`speed-in`), DNS-only A record (not proxied - proxying would route it back through Cloudflare) |
 | TLS | Caddy, automatic Let's Encrypt, HTTP/1.1 + HTTP/2 → `127.0.0.1:8080` |
 | App | `server.mjs`, Node 18, no dependencies, systemd `isitfast-speed` |
 | Secret | `/etc/isitfast-speed.env` (`RECEIPT_KEY=…`, mode 600), copied from the origin; never committed |

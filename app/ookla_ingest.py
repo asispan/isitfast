@@ -1,7 +1,7 @@
 """Ingest Ookla Open Data (Speedtest by Ookla Global Fixed and Mobile Network Performance Maps)
 into a compact SQLite lookup table keyed by zoom-16 quadkey.
 
-Source: s3://ookla-open-data (public, no auth). License: CC BY-NC-SA 4.0 — attribution required.
+Source: s3://ookla-open-data (public, no auth). License: CC BY-NC-SA 4.0 - attribution required.
 
 The live ookla.db is never written in place: each run builds a complete new database next to it
 (copying the other kind's rows across) and swaps it in with an atomic os.replace(), so readers never
@@ -86,7 +86,7 @@ def ingest(kind: str, year: int | None, quarter: int | None, force: bool = False
 
     os.makedirs(DATA_DIR, exist_ok=True)
     if current(kind) == (year, quarter) and not force:
-        print(f"[{kind}] {year}Q{quarter} already ingested — skipping")
+        print(f"[{kind}] {year}Q{quarter} already ingested - skipping")
         return
 
     tmp = os.path.join(DATA_DIR, f".{kind}-{year}q{quarter}.parquet")

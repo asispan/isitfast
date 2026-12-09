@@ -1,5 +1,5 @@
 /**
- * isitfast India speed server — speed-in.isitfast.cloud (GCE asia-south1, behind Caddy for TLS)
+ * isitfast India speed server - speed-in.isitfast.cloud (GCE asia-south1, behind Caddy for TLS)
  *
  * Same protocol as speed-worker/src/index.js (the Cloudflare Worker), so the page and the origin's
  * receipt check treat both alike:

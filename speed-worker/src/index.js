@@ -1,5 +1,5 @@
 /**
- * isitfast speed endpoint — speed.isitfast.cloud
+ * isitfast speed endpoint - speed.isitfast.cloud
  *
  * Same shape as speed.cloudflare.com (GET /__down?bytes=N, POST /__up, /cdn-cgi/trace works on the
  * zone), plus signed byte receipts so the origin can check a submitted result against what this

@@ -7,7 +7,7 @@ import time
 import pytest
 
 from app import main, seo
-from test_api import client  # noqa: F401 — module fixture: app + seeded places
+from test_api import client  # noqa: F401 - module fixture: app + seeded places
 
 DAY = 86400
 
@@ -136,7 +136,7 @@ def test_place_page_has_crawlable_numbers(places):
     html = places.get("/p/n7001").text
     head, body = html.split("</head>")
     assert '<meta name="robots" content="index, follow, max-snippet:-1"' in head
-    assert "<title>Brew &amp; Byte &lt;/script&gt;, Koramangala — WiFi" in head
+    assert "<title>Brew &amp; Byte &lt;/script&gt;, Koramangala - WiFi" in head
     assert 'content="WiFi 85 Mbps download / 20 Mbps upload, verified ' in head and "days ago" not in head
     ld = json.loads(re.search(r'<script type="application/ld\+json">(.*?)</script>', head, re.S).group(1))
     biz = ld["@graph"][1]
@@ -461,7 +461,7 @@ def test_area_fastest_needs_two_qualifying_venues(places, extra):
     assert prop == {"@type": "PropertyValue", "name": "Koramangala rank for Jio mobile data (2 ranked places)",
                     "value": 1}
     assert "Ranked #2 of 2 in Koramangala" in places.get("/p/n7201").text
-    assert "<title>Alpha Cafe, Koramangala — WiFi &amp; mobile data speeds · isitfast</title>" in head  # title unchanged
+    assert "<title>Alpha Cafe, Koramangala - WiFi &amp; mobile data speeds · isitfast</title>" in head  # title unchanged
 
     # the provider slice is the same league for a named provider, and unknown providers 404
     assert places.get("/in/bengaluru/koramangala/fastest/act-fibernet").status_code == 404  # WiFi ISPs are not ranked
@@ -476,7 +476,7 @@ def test_stale_place_marker_and_needs_retesting(places, extra):
           [T("wifi", 50, 10, 95 * DAY, "old", now=now)])
     main._snap = None
     h = places.get("/p/n7300").text
-    assert "(stale — last verified test " in h and "older than 90 days)" in h
+    assert "(stale - last verified test " in h and "older than 90 days)" in h
     assert seo.fmt_date(now - 95 * DAY) in h
     area = places.get("/in/bengaluru/koramangala").text
     assert "Needs re-testing" in area and '<a href="/p/n7300">Old Cafe</a>' in area
