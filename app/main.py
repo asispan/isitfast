@@ -231,6 +231,7 @@ def check_salt() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     check_salt()
+    check_origin_lock()
     init_db()
     task = asyncio.create_task(metrics.monitor(db, _counts, _timings, timing))
     yield
@@ -1371,10 +1372,26 @@ async def static_cache_headers(request: Request, call_next):
     return resp
 
 
-# Origin lock: when ORIGIN_SECRET is set, only requests carrying it in X-Origin-Auth are served. A Cloudflare
-# transform rule adds the header at the edge, so traffic sent straight to the server's IP (which could forge
-# cf-connecting-ip / x-visitor-asn) gets a 403. Unset = no check (local dev, tests).
+# Origin lock: only requests carrying ORIGIN_SECRET in X-Origin-Auth are served. A Cloudflare transform rule
+# adds the header at the edge, so traffic sent straight to the server's IP (which could forge cf-connecting-ip /
+# x-visitor-asn and so dodge the per-IP rate limits or mislabel a test's carrier) gets a 403. Those headers are
+# only trustworthy behind this lock, so startup fails when it is unset; ALLOW_NO_ORIGIN_LOCK=1 opts out for local
+# dev/tests or an origin that is otherwise unreachable except through Cloudflare (e.g. firewalled to CF ranges).
 ORIGIN_SECRET = os.environ.get("ORIGIN_SECRET", "")
+MIN_ORIGIN_SECRET_LEN = 16
+
+
+def check_origin_lock() -> None:
+    """Fail closed: refuse to run without an origin lock unless explicitly opted out."""
+    if os.environ.get("ALLOW_NO_ORIGIN_LOCK") == "1":
+        if not ORIGIN_SECRET:
+            print("WARNING: ORIGIN_SECRET unset (ALLOW_NO_ORIGIN_LOCK=1): cf-connecting-ip / x-visitor-asn are "
+                  "trusted from any client; use only for local dev or a Cloudflare-only firewalled origin", flush=True)
+        return
+    if len(ORIGIN_SECRET) < MIN_ORIGIN_SECRET_LEN:
+        raise RuntimeError(f"ORIGIN_SECRET must be set to a random secret of at least {MIN_ORIGIN_SECRET_LEN} chars "
+                           "(sent by a Cloudflare transform rule as X-Origin-Auth); set ALLOW_NO_ORIGIN_LOCK=1 only "
+                           "for local dev or an origin firewalled to Cloudflare's IP ranges")
 
 
 @app.middleware("http")

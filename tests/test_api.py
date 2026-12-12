@@ -13,6 +13,7 @@ import pytest
 TMP = tempfile.mkdtemp(prefix="isitfast-test-")
 os.environ["DATA_DIR"] = TMP
 os.environ.setdefault("IP_SALT", "test-salt-0123456789")
+os.environ.setdefault("ALLOW_NO_ORIGIN_LOCK", "1")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fastapi.testclient import TestClient  # noqa: E402
@@ -555,6 +556,20 @@ def test_origin_lock(client, monkeypatch):
     assert client.get("/healthz").status_code == 200                                      # health stays open
     monkeypatch.setattr(main, "ORIGIN_SECRET", "")
     assert client.get("/about.html").status_code == 200                                   # unset = no lock
+
+
+def test_origin_lock_fails_closed(monkeypatch):
+    """Without ORIGIN_SECRET the edge headers are spoofable, so startup must refuse unless opted out."""
+    monkeypatch.delenv("ALLOW_NO_ORIGIN_LOCK", raising=False)
+    for bad in ("", "short"):
+        monkeypatch.setattr(main, "ORIGIN_SECRET", bad)
+        with pytest.raises(RuntimeError, match="ORIGIN_SECRET"):
+            main.check_origin_lock()
+    monkeypatch.setattr(main, "ORIGIN_SECRET", "a-long-random-origin-secret")
+    main.check_origin_lock()                                                              # set = ok
+    monkeypatch.setattr(main, "ORIGIN_SECRET", "")
+    monkeypatch.setenv("ALLOW_NO_ORIGIN_LOCK", "1")
+    main.check_origin_lock()                                                              # explicit dev opt-out
 
 
 # ------------------------------------------------------------------ launch: analytics, deep links, first view, QR

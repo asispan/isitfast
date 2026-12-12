@@ -59,7 +59,9 @@ the Worker actually transferred (download bounded by the Worker-clock download p
 times). If our Worker is unreachable the test falls back to `speed.cloudflare.com` and is stored with
 `verified=0`. Carrier/ISP comes only from the ASN Cloudflare saw (`x-visitor-asn`), never the client. Because those
 edge headers are trusted, the origin serves only requests carrying a secret `X-Origin-Auth` header that a
-Cloudflare transform rule adds (`ORIGIN_SECRET`); requests sent straight to the server get 403.
+Cloudflare transform rule adds (`ORIGIN_SECRET`); requests sent straight to the server get 403. The app refuses
+to start without `ORIGIN_SECRET` (16+ chars); set `ALLOW_NO_ORIGIN_LOCK=1` only for local dev or an origin that is
+firewalled to Cloudflare's IP ranges.
 
 **Background jobs** (`entrypoint.sh`): weekly Ookla (new quarter only), M-Lab (new month only) and OSM
 places for the seeded cities (`app/seed.py`, every 6 days); daily backup. Ingests build a new database
@@ -130,7 +132,8 @@ docker exec isitfast python -m app.ookla_ingest --force
 ```
 
 Without Docker: `pip install -r requirements.txt` then
-`uvicorn app.main:app --port 8766` with the same env vars (`DATA_DIR` for the SQLite files).
+`uvicorn app.main:app --port 8766` with the same env vars (`DATA_DIR` for the SQLite files; for local dev without
+Cloudflare in front, `ALLOW_NO_ORIGIN_LOCK=1`).
 
 Tests: `pip install -r requirements-dev.txt && python -m pytest -q`.
 Concurrency soak: `python tests/soak.py http://127.0.0.1:8766 4000 32`.

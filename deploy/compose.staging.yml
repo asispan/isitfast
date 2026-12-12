@@ -5,7 +5,8 @@
 # - data/app.db is a fresh copy of production's at every staging deploy; the large read-only datasets
 #   (Ookla, carriers, basemap) are symlinks into production's data dir, mounted read-only at /proddata.
 # - Only the web server runs: no weekly ingests or backups (those belong to production).
-# - .env is staging's own (CANONICAL_HOST=staging host, ORIGIN_SECRET empty: the host is gated at the edge).
+# - .env is staging's own (CANONICAL_HOST=staging host). The app refuses to start without ORIGIN_SECRET; if staging
+#   is gated at the edge and its origin is unreachable except via Cloudflare, ALLOW_NO_ORIGIN_LOCK=1 opts out.
 name: isitfast-staging
 services:
   isitfast-staging:
@@ -21,6 +22,7 @@ services:
       - RECEIPT_KEY=${RECEIPT_KEY:-}
       - METRICS_TOKEN=${METRICS_TOKEN:-}
       - ORIGIN_SECRET=${ORIGIN_SECRET:-}
+      - ALLOW_NO_ORIGIN_LOCK=${ALLOW_NO_ORIGIN_LOCK:-}
       - GOOGLE_MAPS_KEY=${GOOGLE_MAPS_KEY:-}
       - GOOGLE_MAP_ID=${GOOGLE_MAP_ID:-}
       - CANONICAL_HOST=${CANONICAL_HOST:-}

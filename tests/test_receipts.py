@@ -10,6 +10,7 @@ from fastapi import HTTPException
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 os.environ.setdefault("IP_SALT", "test-salt-0123456789")
+os.environ.setdefault("ALLOW_NO_ORIGIN_LOCK", "1")
 os.environ.setdefault("DATA_DIR", __import__("tempfile").mkdtemp(prefix="isitfast-receipts-"))
 
 from app import main  # noqa: E402

@@ -8,6 +8,7 @@ import tempfile
 TMP = tempfile.mkdtemp(prefix="isitfast-basemap-")
 os.environ["DATA_DIR"] = TMP
 os.environ.setdefault("IP_SALT", "test-salt-0123456789")
+os.environ.setdefault("ALLOW_NO_ORIGIN_LOCK", "1")
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
 from fastapi import FastAPI  # noqa: E402
