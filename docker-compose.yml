@@ -13,6 +13,7 @@ services:
       - GOOGLE_MAPS_KEY=${GOOGLE_MAPS_KEY:-}
       - GOOGLE_MAP_ID=${GOOGLE_MAP_ID:-}
       - CANONICAL_HOST=${CANONICAL_HOST:-}
+      - SURVEY_KEYS=${SURVEY_KEYS:-}
     volumes:
       - ./data:/data
     networks:

@@ -264,6 +264,20 @@ def test_rate_limits(client, monkeypatch):
     assert codes.count(200) == 10 and codes[-1] == 429
 
 
+def test_survey_device_skips_rate_limits(client, monkeypatch):
+    key = "k" * 40
+    monkeypatch.setattr(main, "SURVEY_KEYS", [key])
+    monkeypatch.setattr(main, "TESTS_PER_PLACE_PER_HOUR", 2)
+    monkeypatch.setattr(main, "STARTS_PER_HOUR", 2)
+    hdr = fresh_ip()
+    codes = [run_test(client, "n3", {**hdr, "x-survey-key": key}, PLACE3[3], PLACE3[4]).status_code for _ in range(5)]
+    assert codes == [200] * 5  # the owner's survey phone: no per-connection cap
+    hdr = fresh_ip()
+    bad = [run_test(client, "n3", {**hdr, "x-survey-key": "k" * 39 + "x"}, PLACE3[3], PLACE3[4]).status_code
+           for _ in range(3)]
+    assert 429 in bad  # a wrong key gets the normal limits
+
+
 def test_nat_coworking_twenty_people_one_ip(client):
     """20 members of one coworking space share an address; each runs one test there."""
     hdr = fresh_ip()

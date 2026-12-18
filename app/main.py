@@ -731,6 +731,14 @@ TOKEN_TTL_S = 15 * 60
 STARTS_PER_HOUR = 60
 TESTS_PER_HOUR = 30
 TESTS_PER_PLACE_PER_HOUR = 20
+# The owner's survey phones skip the per-connection caps above (every other check still applies: token, timing,
+# receipts, distance, carrier from the request's ASN). Comma-separated secrets, each >= 32 chars, sent as X-Survey-Key.
+SURVEY_KEYS = [k.strip() for k in os.environ.get("SURVEY_KEYS", "").split(",") if len(k.strip()) >= 32]
+
+
+def is_survey_device(req: Request) -> bool:
+    got = req.headers.get("x-survey-key", "")
+    return bool(got) and any(hmac.compare_digest(got.encode(), k.encode()) for k in SURVEY_KEYS)
 
 
 class SpotIn(BaseModel):
@@ -872,7 +880,7 @@ def test_start(pid: str, s: StartIn, req: Request):
     try:
         c.execute("BEGIN IMMEDIATE")
         n = c.execute("SELECT COUNT(*) FROM test_tokens WHERE ip_hash=? AND issued_at > ?", (iph, now - 3600)).fetchone()[0]
-        if n >= STARTS_PER_HOUR:
+        if n >= STARTS_PER_HOUR and not is_survey_device(req):
             raise HTTPException(429, "Too many tests from your connection this hour.")
         p = None if pid == "new" else c.execute("SELECT * FROM places WHERE id=?", (pid,)).fetchone()
         if p:
@@ -955,7 +963,7 @@ def add_test(pid: str, t: TestIn, req: Request):
             raise
         recent = c.execute("SELECT COUNT(*), SUM(place_id=?) FROM tests WHERE ip_hash=? AND created_at > ?",
                            (pid, iph, now - 3600)).fetchone()
-        if recent[0] >= TESTS_PER_HOUR or (recent[1] or 0) >= TESTS_PER_PLACE_PER_HOUR:
+        if (recent[0] >= TESTS_PER_HOUR or (recent[1] or 0) >= TESTS_PER_PLACE_PER_HOUR) and not is_survey_device(req):
             metric("test_reject", "rate")
             raise HTTPException(429, "Too many tests from your connection this hour.")
         network = t.network
