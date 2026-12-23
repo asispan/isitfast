@@ -16,12 +16,13 @@
     a { color: #1F2DA8; text-underline-offset: 2px; } code { background: #F4F2EC; border: 1px solid #E3DFD5; padding: 1px 5px; border-radius: 5px; font-size: .9em; }
     li { margin: 0 0 10px; } ::selection { background: #E8EAFB; color: #1F2DA8; }
     .muted { color: #5F5A50; }
-    .me { display: flex; gap: 24px; align-items: flex-start; margin: 28px 0 0; }
-    .me img { flex: none; width: 150px; height: 200px; border-radius: 16px; object-fit: cover; }
+    .me { display: flex; gap: 24px; margin: 28px 0 0; }
+    .me .pic { flex: none; position: relative; width: 150px; } /* as tall as the text beside it; the photo is cropped from the bottom */
+    .me img { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 16px; object-fit: cover; object-position: top; }
     .me p { margin: 0; }
     .back { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; text-decoration: none; color: #1B1A17; }
     .back svg { width: 22px; height: 22px; }
-    @media (max-width: 600px) { body { margin: 0; border-radius: 0; padding: 20px; box-shadow: none; } h1 { font-size: 26px; } .me { flex-direction: column; gap: 16px; } .me img { width: 120px; height: 160px; } }
+    @media (max-width: 600px) { body { margin: 0; border-radius: 0; padding: 20px; box-shadow: none; } h1 { font-size: 26px; } .me { flex-direction: column; gap: 16px; } .me .pic { height: 128px; } }
   </style>
 </head>
 <body>
@@ -29,7 +30,7 @@
   <h1>About isitfast.space</h1>
   <p>A map of cafes and coworking spaces with the internet numbers that matter when you want to work from one. The ring in the logo is the test range: a speed test only counts if it was run within 50 m of the place.</p>
   <div class="me">
-    <img src="/asis-panda.webp?v=3" alt="Asis Panda, smiling with arms crossed, in glasses and a lavender T-shirt" width="150" height="200" />
+    <div class="pic"><img src="/asis-panda.webp?v=3" alt="Asis Panda, smiling with arms crossed, in glasses and a lavender T-shirt" width="150" height="200" /></div>
     <p>Hi, I'm <strong>Asis Panda</strong>. I design and build isitfast from Bengaluru, India. I've been making tech and consumer products since 2011: I led design at LazyPay, Nova Benefits, OLA and Haptik, and before that designed mobile products at Healthline and Verizon in California. More of my work is at <a href="https://asispanda.com">asispanda.com</a>.</p>
   </div>
   <h2 id="method">Where the numbers come from</h2>
