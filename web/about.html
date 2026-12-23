@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>About - isitfast.space</title>
-  <meta name="description" content="How isitfast measures cafe and coworking WiFi and mobile data speeds: on-site browser tests within 50 m, server-signed receipts, and how to cite the numbers." />
+  <meta name="description" content="How isitfast measures cafe and coworking WiFi and mobile data speeds: on-site browser tests within 50 m, server-signed receipts, the data sources, and who makes it." />
   <link rel="icon" href="/favicon.svg?v=8" type="image/svg+xml" />
   <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=7" />
   <link rel="preload" href="/fonts/geist-latin.woff2?v=1" as="font" type="font/woff2" crossorigin />
@@ -16,16 +16,23 @@
     a { color: #1F2DA8; text-underline-offset: 2px; } code { background: #F4F2EC; border: 1px solid #E3DFD5; padding: 1px 5px; border-radius: 5px; font-size: .9em; }
     li { margin: 0 0 10px; } ::selection { background: #E8EAFB; color: #1F2DA8; }
     .muted { color: #5F5A50; }
+    .me { display: flex; gap: 24px; align-items: flex-start; margin: 28px 0 0; }
+    .me img { flex: none; width: 128px; height: 128px; border-radius: 16px; object-fit: cover; }
+    .me p { margin: 0; }
     .back { display: inline-flex; align-items: center; gap: 8px; font-weight: 500; text-decoration: none; color: #1B1A17; }
     .back svg { width: 22px; height: 22px; }
-    @media (max-width: 600px) { body { margin: 0; border-radius: 0; padding: 20px; box-shadow: none; } h1 { font-size: 26px; } }
+    @media (max-width: 600px) { body { margin: 0; border-radius: 0; padding: 20px; box-shadow: none; } h1 { font-size: 26px; } .me { flex-direction: column; gap: 16px; } .me img { width: 96px; height: 96px; } }
   </style>
 </head>
 <body>
   <p><a class="back" href="/"><svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="none" stroke="#2A3BD4" stroke-width="2.4"/><path d="M16 16H29M29 12.5v7" stroke="#2A3BD4" stroke-width="2.4" stroke-linecap="round"/><circle cx="16" cy="16" r="3.4" fill="#2A3BD4"/></svg>← Back to the map</a></p>
   <h1>About isitfast.space</h1>
   <p>A map of cafes and coworking spaces with the internet numbers that matter when you want to work from one. The ring in the logo is the test range: a speed test only counts if it was run within 50 m of the place.</p>
-  <h2>Where the numbers come from</h2>
+  <div class="me">
+    <img src="/asis-panda.webp?v=1" alt="Asis Panda, smiling, in glasses and a pale pink T-shirt" width="128" height="128" />
+    <p>Hi, I'm <strong>Asis Panda</strong>. I design and build isitfast from Bengaluru, India. I've been making tech and consumer products since 2011: I led design at LazyPay, Nova Benefits, OLA and Haptik, and before that designed mobile products at Healthline and Verizon in California. More of my work is at <a href="https://asispanda.com">asispanda.com</a>.</p>
+  </div>
+  <h2 id="method">Where the numbers come from</h2>
   <ul>
     <li><strong>Mobile data (published)</strong> - quarterly averages from
       <a href="https://www.ookla.com/ookla-for-good/open-data">Speedtest® by Ookla® Global Fixed and Mobile Network Performance Maps</a>,
@@ -39,19 +46,7 @@
     <li><strong>Places (the dots)</strong> - cafes, coworking spaces, restaurants, offices and apartment buildings from <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> (&copy; OpenStreetMap contributors), refreshed weekly, plus places named by visitors. Houses and other buildings appear once someone tests there.</li>
     <li><strong>Type and icons</strong> - <a href="https://vercel.com/font" target="_blank" rel="noopener">Geist</a> (SIL Open Font License); speed icon by <a href="https://icons8.com/icon/pEQXFEQYQHQk/speed" target="_blank" rel="noopener">Icons8</a>.</li>
   </ul>
-  <h2 id="method">How a test is checked, and how to cite the numbers</h2>
-  <ul>
-    <li><strong>On site.</strong> A test counts only if the device reports being within 50 m of the place (plus its reported margin of error, up to 150 m). Tests with a rough location are marked approximate.</li>
-    <li><strong>Verified.</strong> Our speed servers count the bytes they actually send and receive and sign a receipt. The speed a browser reports must be within 2× of what the server measured. Tests that ran on the <code>speed.cloudflare.com</code> fallback are kept but marked unverified.</li>
-    <li><strong>Latest and median.</strong> The app shows each network's latest test. Place pages also show the median of verified readings from the last 90 days, where repeated tests from one connection within an hour count once. A place needs at least 3 verified readings, on 2 different days, from 2 different connections, before we would call it fast or slow against others.</li>
-    <li><strong>Networks are separate.</strong> WiFi (per internet provider) and each mobile carrier are reported on their own, never blended.</li>
-    <li><strong>Venue vs area.</strong> TRAI MySpeed, Ookla and M-Lab figures describe the surrounding area or city, not the venue, and are never quoted as a venue's speed. TRAI figures are medians for one hexagon (about 0.4 to 3 km across); indoor signal may be weaker. We only say one carrier had the highest median when both have at least 100 tests in same-size hexagons and the lead is at least 20%.</li>
-    <li><strong>Citing.</strong> Please quote a figure with its test count and date and link the place page, e.g. “Cafe X: WiFi 85 Mbps download (isitfast.space, 4 tests, last tested 4 Nov 2026)”. A place missing from the map has not been tested yet; that says nothing about its speed.</li>
-  </ul>
   <h2>Privacy</h2>
   <p>No accounts, no cookies, no ad or analytics trackers. To see whether the site is useful, it counts a few anonymous steps on our own server - a visit, opening a place, running or sharing a test, or the location check failing (with only a rough reason such as "location blocked" or "about 200 m away", never your position). Visits are counted once per day using a code that cannot be linked to you or to your visits on other days: its secret ingredient is random and deleted every night. Links shared from the site carry a short tag like <code>?r=wa</code> so we can see which channel brought people.</p>
-  <h2>Limitations</h2>
-  <p class="muted">Ookla tile averages mix indoor and outdoor tests and every carrier; a single cafe can be much better or worse. Community WiFi tests are only as good as the number of people who run them - treat one test as a hint, not a verdict.</p>
-  <p class="muted">Jio, Airtel, Vi and BSNL logos are trademarks of their owners, shown only to identify each network; the BSNL mark is a simplified redraw for small sizes.</p>
 </body>
 </html>
