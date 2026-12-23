@@ -434,6 +434,11 @@ def targets(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=18
 
 @router.post("/results")
 def results(t: ResultIn, dev: dict = Depends(require_device)):
+    return store_result(t, dev)
+
+
+def store_result(t: ResultIn, dev: dict, guard=None) -> dict:
+    """Verify and store one result. guard(c), if given, runs first inside the write transaction and may raise."""
     same_device(dev, t.device_id)
     with db() as c:  # a retry of an already-stored result must succeed whatever else has changed since
         dup = c.execute("SELECT carrier, h3, verified FROM survey_results WHERE test_uuid=?", (t.test_uuid.lower(),)).fetchone()
@@ -461,6 +466,8 @@ def results(t: ResultIn, dev: dict = Depends(require_device)):
                                       t.ended_at + RECEIPT_CLOCK_SLACK_MS, t.down_mbps, t.up_mbps))
     uuid, now = t.test_uuid.lower(), now_ms()
     with db(immediate=True) as c:
+        if guard:
+            guard(c)
         dup = c.execute("SELECT carrier, h3, verified FROM survey_results WHERE test_uuid=?", (uuid,)).fetchone()
         if dup:  # the same upload raced us
             return {"ok": True, "verified": bool(dup["verified"]), "carrier": dup["carrier"], "h3": dup["h3"], "duplicate": True}

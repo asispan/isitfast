@@ -1151,3 +1151,81 @@ def test_reviewer_column_is_added_to_an_existing_database(tmp_path, monkeypatch)
     assert sql(f"SELECT * FROM {REVIEW_TABLE}") == []
     with contributor.db() as c:
         contributor._migrate(c)  # idempotent
+
+
+# ---------------------------------------------------------------- review fixes: erasure races, locks, retries, edge trust
+def erase_after_auth(client, u):
+    """The account is erased after sign-in was checked but before the handler writes."""
+    client.app.dependency_overrides[contributor.require_contributor] = lambda: row
+    with contributor.db() as c:
+        row = dict(c.execute("SELECT id, device_id, city, status, earned_paise, reviewer FROM contributors "
+                             "WHERE device_id=?", (u["device_id"],)).fetchone())
+    assert contributor.erase(u["device_id"]) is not None
+
+
+def test_nothing_personal_is_stored_after_erasure(client):
+    u = signup(client)
+    erase_after_auth(client, u)
+    assert client.post("/api/contributor/feedback", headers=u["h"], json={"kind": "bug", "message": "x"}).status_code == 403
+    assert reserve(client, u).status_code == 403
+    assert not sql("SELECT 1 FROM contributor_feedback") and not sql("SELECT 1 FROM contributor_reservations")
+
+
+@pytest.mark.parametrize("carrier,over,table", [("vi", {}, "survey_results"),
+                                                ("wifi", {"wifi": True}, "contributor_wifi_results")])
+def test_result_racing_an_erasure_is_not_stored(client, monkeypatch, carrier, over, table):
+    u = signup(client)
+    res = reserve(client, u, carrier=carrier).json()
+    real = survey.check_receipts
+
+    def erase_midway(*a, **kw):  # runs after every early check and before the write
+        ok = real(*a, **kw)
+        contributor.erase(u["device_id"])
+        return ok
+    monkeypatch.setattr(survey, "check_receipts", erase_midway)
+    r = post_result(client, u, res, **(wifi_over() if over else {}))
+    assert r.status_code == 403
+    assert not sql(f"SELECT 1 FROM {table}") and not sql("SELECT 1 FROM coverage_cells")
+
+
+def test_airtel_broadband_counts_as_wifi(client):
+    u = signup(client)
+    res = reserve(client, u, carrier="wifi").json()
+    assert post_result(client, u, res, **wifi_over(asn=AIRTEL)).json()["credited_paise"] == 500
+
+
+def test_venue_lookup_does_not_hold_the_write_lock(client, monkeypatch):
+    u = signup(client)
+    seen = []
+
+    def lookup(c, place_id, lat, lon):
+        with contributor.db(immediate=True) as other:  # blocks, then fails, if reserve() still holds the lock
+            other.execute("SELECT 1")
+        seen.append(place_id)
+    monkeypatch.setattr(contributor, "_check_venue", lookup)
+    r = client.post("/api/contributor/reserve", headers=u["h"], json={
+        "lat": MUMBAI[0], "lon": MUMBAI[1], "acc_m": 5, "carrier": "wifi", "network": "wifi", "place_id": "n1"})
+    assert r.status_code == 200 and r.json()["eligible"] and seen == ["n1"]
+
+
+def test_overlapping_wifi_retry_is_a_duplicate_not_an_error(client, monkeypatch):
+    u = signup(client)
+    res = reserve(client, u, carrier="wifi").json()
+    body = wifi_over(test_uuid="0b9c5a52-6f0e-4aee-b962-0242ac120002")
+    real, calls = contributor._store_wifi, []
+
+    def twice(*a, **kw):  # a parallel upload of the same test commits first
+        calls.append(real(*a, **kw))
+        calls.append(real(*a, **kw))
+        return calls[-1]
+    monkeypatch.setattr(contributor, "_store_wifi", twice)
+    r = post_result(client, u, res, **body)
+    assert r.status_code == 200, r.text
+    assert calls == [False, True] and r.json() == {"credited_paise": 500, "earned_paise": 500, "duplicate": True}
+
+
+def test_login_limit_ignores_a_forged_forwarded_for(client, monkeypatch):
+    monkeypatch.setattr(contributor, "IP_BURST", 3)
+    codes = [client.post("/api/contributor/login", json={"phone": str(9100000000 + i), "password": PASSWORD},
+                         headers={"x-forwarded-for": f"203.0.113.{i}, 198.51.100.7"}).status_code for i in range(5)]
+    assert codes == [401] * 3 + [429] * 2  # only the hop our own proxy appended counts

@@ -23,7 +23,7 @@ Money rules (integer paise only):
   * A credit needs a live reservation (atomic hold, server-issued sid) and receipts the speed Worker signed for
     that sid, verified by survey.check_receipts; a sid pays once (survey refuses reused receipts).
 
-5G results land in survey_results / coverage_cells via survey.results(), so the cellular coverage map sees them.
+5G results land in survey_results / coverage_cells via survey.store_result(), so the cellular coverage map sees them.
 Wi-Fi results go to contributor_wifi_results only: they never touch the cellular map. No SSID, BSSID, MAC or
 password is collected; such keys are stripped from `signal` before anything is stored.
 Contributor tokens live in their own table (only SHA-256 stored) and never authenticate a survey robot route,
@@ -426,8 +426,9 @@ def signal_rat(sig: dict | None) -> str:
     return rat.strip().upper() if isinstance(rat, str) else ""
 
 
-# A Wi-Fi test can't be on a phone-only network. Jio (55836) and Airtel 24560/9498 also serve home broadband.
-MOBILE_ONLY_ASNS = {45609, 38266, 55410, 45271, 55644}
+# A Wi-Fi test can't be on a phone-only network. Jio (55836) and Airtel (45609, 24560, 9498) also serve home
+# broadband, so they prove nothing either way (see main.MOBILE_ASNS).
+MOBILE_ONLY_ASNS = {38266, 55410, 45271, 55644}
 
 
 # ---------------------------------------------------------------- auth
@@ -466,10 +467,18 @@ def _new_session(c: sqlite3.Connection, contributor_id: int) -> str:
 
 
 def _conn_key(req: Request) -> str:
-    """Per-connection rate-limit key. cf-connecting-ip is only trusted behind the origin lock (main.ORIGIN_SECRET)."""
-    ip = req.headers.get("cf-connecting-ip") if os.environ.get("ORIGIN_SECRET") else None
-    ip = ip or (req.client.host if req.client else "")
-    return hashlib.sha256((os.environ.get("IP_SALT", "") + ip).encode()).hexdigest()[:16]
+    """Per-connection rate-limit key: the site's own visitor-IP rule (an IPv6 /64 is one connection). The headers it
+    reads are only trustworthy behind the origin lock, which both main.py and pilot_http.py enforce."""
+    from . import main  # late import: building the site isn't needed until a request arrives
+    return main.ip_key(req)
+
+
+def _still_active(c: sqlite3.Connection, u: dict) -> None:
+    """Re-check the account inside the write transaction: it may have been erased or disabled since sign-in was
+    checked, and nothing personal may be stored after an erasure."""
+    row = c.execute("SELECT status FROM contributors WHERE id=?", (u["id"],)).fetchone()
+    if not row or row["status"] != "active":
+        raise HTTPException(403, "This account is disabled.")
 
 
 # ---------------------------------------------------------------- account routes
@@ -577,6 +586,7 @@ def me(u: dict = Depends(require_contributor)):
 def feedback(f: FeedbackIn, u: dict = Depends(require_contributor)):
     blob = encrypt(f.message, "feedback", u["device_id"])
     with db(immediate=True) as c:
+        _still_active(c, u)
         survey.rate_limit(c, f"contrib_fb:{u['id']}", FEEDBACK_PER_MIN, FEEDBACK_BURST)
         c.execute("INSERT INTO contributor_feedback (contributor_id, kind, message_enc, created_at) VALUES (?,?,?,?)",
                   (u["id"], f.kind, blob, now_ms()))
@@ -621,8 +631,11 @@ def _review_reserve(r: ReserveIn, u: dict) -> dict:
     cell = survey.cell_of(r.lat, r.lon)
     with db(immediate=True) as c:
         survey.rate_limit(c, f"contrib_reserve:{u['id']}", RESERVE_PER_MIN, RESERVE_PER_MIN)
-        if r.place_id is not None and r.place_id != REVIEW_VENUE["id"]:
+    if r.place_id is not None and r.place_id != REVIEW_VENUE["id"]:
+        with db() as c:  # outside the write lock: this may call the public site
             _check_venue(c, r.place_id, r.lat, r.lon)
+    with db(immediate=True) as c:
+        _still_active(c, u)
         now = now_ms()
         mine = c.execute("SELECT id, sid FROM contributor_review_tests WHERE contributor_id=? AND h3=? AND network=? "
                          "AND status='open' AND expires_at > ?", (u["id"], cell, r.network, now)).fetchone()
@@ -680,6 +693,7 @@ def _review_result(t: "ContributorResultIn", u: dict) -> dict:
         raise HTTPException(422, "Receipts for both download and upload are required.")
     try:
         with db(immediate=True) as c:
+            _still_active(c, u)
             if c.execute("UPDATE contributor_review_tests SET status='used', test_uuid=? WHERE id=? AND test_uuid IS NULL",
                          (uuid, res["id"])).rowcount != 1:
                 raise used
@@ -845,8 +859,11 @@ def reserve(r: ReserveIn, u: dict = Depends(require_contributor)):
     parent = h3.cell_to_parent(child, PARENT_RES)
     with db(immediate=True) as c:
         survey.rate_limit(c, f"contrib_reserve:{u['id']}", RESERVE_PER_MIN, RESERVE_PER_MIN)
-        if r.place_id is not None:
+    if r.place_id is not None:
+        with db() as c:  # outside the write lock: this may call the public site
             _check_venue(c, r.place_id, r.lat, r.lon)
+    with db(immediate=True) as c:
+        _still_active(c, u)
         now = now_ms()
         mine = c.execute("SELECT id, h3, sid FROM contributor_reservations WHERE contributor_id=? AND h3=? AND carrier=? "
                          "AND status='open' AND expires_at > ?", (u["id"], child, r.carrier, now)).fetchone()
@@ -930,8 +947,9 @@ def _earned(cid: int) -> int:
         return c.execute("SELECT earned_paise FROM contributors WHERE id=?", (cid,)).fetchone()[0]
 
 
-def _store_wifi(t: ContributorResultIn, u: dict, place_id: str | None = None, venue_name: str | None = None) -> None:
-    """Wi-Fi results live apart from the cellular survey tables (and the cellular coverage map)."""
+def _store_wifi(t: ContributorResultIn, u: dict, place_id: str | None = None, venue_name: str | None = None) -> bool:
+    """Wi-Fi results live apart from the cellular survey tables (and the cellular coverage map). True if a parallel
+    upload of this same test stored it first."""
     if not h3.is_valid_cell(t.h3) or h3.get_resolution(t.h3) != CHILD_RES:
         raise HTTPException(422, f"h3 must be a resolution-{CHILD_RES} cell")
     clat, clon = h3.cell_to_latlng(t.h3)
@@ -941,6 +959,12 @@ def _store_wifi(t: ContributorResultIn, u: dict, place_id: str | None = None, ve
         raise HTTPException(422, "ended_at is in the future")
     now = now_ms()
     with db(immediate=True) as c:
+        _still_active(c, u)
+        raced = _stored(c, t.test_uuid.lower())
+        if raced:
+            if raced["device_id"] != u["device_id"]:
+                raise HTTPException(409, "This test id belongs to another device.")
+            return True
         if c.execute("SELECT 1 FROM contributor_wifi_results WHERE sid=?", (t.sid,)).fetchone() or \
                 c.execute("SELECT 1 FROM survey_results WHERE sid=? AND verified=1", (t.sid,)).fetchone():
             raise HTTPException(403, "These receipts were already used for another result.")
@@ -955,12 +979,16 @@ def _store_wifi(t: ContributorResultIn, u: dict, place_id: str | None = None, ve
                    round(t.down_mbps, 2), None if t.up_mbps is None else round(t.up_mbps, 2), t.ping_ms, t.jitter_ms,
                    t.sid, t.asn_seen_by_client,
                    json.dumps(t.signal, separators=(",", ":")) if t.signal is not None else None, now, place_id, venue_name))
+    return False
 
 
 def _seen_asn(req: Request) -> int | None:
     """The network this upload really came from: our own BGP lookup of the client IP (Cloudflare's
-    CF-Connecting-IP; nginx only admits this host via Cloudflare). The phone's own claim is never used - the app
-    can't know its ASN - and neither is an x-visitor-asn header, which this proxy host does not strip."""
+    CF-Connecting-IP, trusted because of the origin lock). The phone's own claim is never used - the app can't
+    know its ASN - and neither is an x-visitor-asn header, which the proxy may not strip.
+
+    This is the only evidence of the test's network, so a result must be uploaded over the network it measured. The
+    app does that: it sends right after the test, drops the result if the network changed, and keeps no queue."""
     from . import main  # late import: main imports this module
     return main.ip_asn(main.client_ip(req)) or int(os.environ.get("DEV_ASN", "0")) or None
 
@@ -1031,10 +1059,10 @@ def results(t: ContributorResultIn, req: Request, u: dict = Depends(require_cont
                     with db() as c:
                         _check_venue(c, t.place_id, t.lat, t.lon)
                 place_id, venue_name = t.place_id, t.venue_name
-        _store_wifi(t, u, place_id, venue_name)
-        dup = False
+        dup = _store_wifi(t, u, place_id, venue_name)
     else:
-        out = survey.results(t, {"device_id": u["device_id"], "name": u["device_id"]})  # stores + marks coverage
+        out = survey.store_result(t, {"device_id": u["device_id"], "name": u["device_id"]},  # stores + marks coverage
+                                  guard=lambda c: _still_active(c, u))
         if not out.get("verified"):
             raise HTTPException(403, "Couldn't verify this test's receipts.")
         dup = bool(out["duplicate"])
