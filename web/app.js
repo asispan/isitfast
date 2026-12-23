@@ -830,7 +830,7 @@
         : p.osm_url
         ? `Place data © <a href="${p.osm_url}" target="_blank" rel="noopener">OpenStreetMap</a> contributors. Wrong or missing? <a href="${p.osm_url}" target="_blank" rel="noopener">Edit on OSM</a>.`
         : `Named by a visitor - not on OpenStreetMap yet. <a href="https://www.openstreetmap.org/#map=19/${p.lat}/${p.lon}" target="_blank" rel="noopener">Add it on OSM</a>.`}
-        Area speeds: <a href="https://www.ookla.com/ookla-for-good/open-data" target="_blank" rel="noopener">Speedtest® by Ookla® Open Data</a> (CC BY-NC-SA 4.0). <a href="/about.html">About & sources</a></p>
+        Area speeds: <a href="https://www.ookla.com/ookla-for-good/open-data" target="_blank" rel="noopener">Speedtest® by Ookla® Open Data</a> (CC BY-NC-SA 4.0). <a href="/about.html">About & sources</a> · <a href="/contributor">Contribute</a></p>
     `;
   }
 

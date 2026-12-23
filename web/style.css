@@ -29,8 +29,9 @@ button { font: inherit; color: inherit; }
 .brand { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--ink); font-size: 20px; font-weight: 600; letter-spacing: -.02em; justify-self: start; }
 .brand .mark { width: 24px; height: 24px; display: block; }
 .brand-text .wg { margin-left: .09em; } /* small gap: is · it · fast */
-.about-link { justify-self: end; font-size: 13px; font-weight: 500; color: var(--ink-2); text-decoration: none; }
-.about-link:hover { color: var(--ink); text-decoration: underline; }
+.top-links { justify-self: end; display: flex; gap: 16px; font-size: 13px; font-weight: 500; }
+.top-links a { color: var(--ink-2); text-decoration: none; }
+.top-links a:hover { color: var(--ink); text-decoration: underline; }
 .back { display: none; align-items: center; gap: 4px; height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 16px; background: var(--sunk); font-size: 12px; font-weight: 500; cursor: pointer; }
 .search { grid-column: 1 / -1; position: relative; display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 14px; background: var(--sunk); border: 1px solid var(--line); border-radius: 12px; }
 .search:focus-within { border-color: var(--ultra); box-shadow: 0 0 0 3px rgba(42,59,212,.15); }
@@ -297,7 +298,7 @@ body.hero-on .here-btn { display: none; }
 @media (max-width: 760px) {
   :root { --gap: 12px; --sheet-half: 54dvh; }
   .topbar { top: max(8px, env(safe-area-inset-top)); left: 16px; right: 16px; width: auto; height: 46px; padding: 0 14px; grid-template-columns: auto 1fr; grid-template-rows: 46px; gap: 10px; border-radius: 23px; box-shadow: 0 4px 16px rgba(27,26,23,.12); }
-  .brand-text, .about-link { display: none; }
+  .brand-text, .top-links { display: none; }
   .brand .mark { width: 20px; height: 20px; }
   .search { grid-column: auto; height: 46px; padding: 0; background: none; border: 0; }
   .search:focus-within { box-shadow: none; }
