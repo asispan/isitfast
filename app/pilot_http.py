@@ -1,12 +1,14 @@
-"""Isolated contributor service. Never mount the production site or start its lifespan."""
+"""Isolated contributor service. Never mount the production site or start its lifespan; this app has its own."""
+from contextlib import asynccontextmanager
 import hashlib
+import hmac
 import ipaddress
 import os
 from pathlib import Path
 import re
 
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 import uvicorn
 
 from . import contributor, interest
@@ -14,7 +16,21 @@ from . import contributor, interest
 WEB = Path(os.environ.get('WEB_DIR', '/srv/web'))
 APK = WEB / 'contributor.apk'
 INTEREST = '/api/contributor/interest'
-app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
+ORIGIN_SECRET = os.environ.get('ORIGIN_SECRET', '')
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Fail closed however the service is launched (python -m, uvicorn app.pilot_http:app, ...)."""
+    from . import main as site
+    site.check_origin_lock()  # needs ORIGIN_SECRET unless ALLOW_NO_ORIGIN_LOCK=1
+    contributor._master()
+    if contributor.identity_required() or not os.environ.get('IP_SALT'):
+        raise RuntimeError('Unsafe public pilot configuration')
+    yield
+
+
+app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
 app.include_router(contributor.router)
 
 
@@ -23,7 +39,7 @@ def metric(*_labels):
 
 
 def ip_key(req: Request) -> str:
-    # The ingress overwrites both headers with its trusted visitor IP.
+    # Trustworthy only behind the origin lock below: anyone reaching this port directly could forge them.
     addr = req.headers.get('cf-connecting-ip') or req.headers.get('x-forwarded-for', '').split(',')[-1]
     addr = addr.strip() or (req.client.host if req.client else '?')
     try:
@@ -41,6 +57,15 @@ async def no_store(req: Request, call_next):
     if req.url.path == INTEREST:
         response.headers['Cache-Control'] = 'no-store'
     return response
+
+
+@app.middleware('http')
+async def origin_lock(req: Request, call_next):
+    """Same rule as the main site: only traffic carrying the edge's secret gets in, so its IP headers can be trusted."""
+    if ORIGIN_SECRET and not hmac.compare_digest(req.headers.get('x-origin-auth', '').encode('latin-1', 'replace'),
+                                                 ORIGIN_SECRET.encode()):
+        return Response('Forbidden', status_code=403, media_type='text/plain')
+    return await call_next(req)
 
 
 @app.post(INTEREST)
@@ -88,7 +113,4 @@ def download(req: Request):
 
 
 if __name__ == '__main__':
-    contributor._master()
-    if contributor.identity_required() or not os.environ.get('IP_SALT'):
-        raise RuntimeError('Unsafe public pilot configuration')
-    uvicorn.run(app, host='0.0.0.0', port=8000, forwarded_allow_ips='*', access_log=False)
+    uvicorn.run(app, host='0.0.0.0', port=8000, proxy_headers=False, access_log=False)

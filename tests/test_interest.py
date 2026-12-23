@@ -10,6 +10,7 @@ import os
 import smtplib
 import sqlite3
 import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -544,3 +545,20 @@ def test_missing_apk_404_is_not_cached(client, monkeypatch, tmp_path, method):
     monkeypatch.setattr(pilot_http, "APK", tmp_path / "missing.apk")
     r = client.request(method, "/contributor.apk")
     assert r.status_code == 404 and r.headers["cache-control"] == "no-store"
+
+
+def test_origin_lock(client, monkeypatch):
+    monkeypatch.setattr(pilot_http, "ORIGIN_SECRET", "s" * 32)
+    for headers in ({}, {"x-origin-auth": "wrong"}, {"cf-connecting-ip": "203.0.113.9"}):
+        assert client.get("/contributor", headers=headers).status_code == 403
+        assert client.get("/api/contributor/config", headers=headers).status_code == 403
+    assert client.get("/contributor", headers={"x-origin-auth": "s" * 32}).status_code == 200
+
+
+@pytest.mark.parametrize("launch", [["app.pilot_http"], ["uvicorn", "app.pilot_http:app", "--port", "0"]],
+                         ids=["module", "uvicorn"])
+def test_service_refuses_to_start_without_an_origin_lock(launch):
+    env = {k: v for k, v in os.environ.items() if k not in ("ORIGIN_SECRET", "ALLOW_NO_ORIGIN_LOCK")}
+    r = subprocess.run([sys.executable, "-m", *launch], env=env, capture_output=True, text=True, timeout=60,
+                       cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    assert r.returncode != 0 and "ORIGIN_SECRET must be set" in r.stderr
