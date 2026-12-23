@@ -10,6 +10,9 @@ app/local_*
 # written by deploy/isitfast-release at deploy time
 web/release.txt
 
+# signed app release, copied in at deploy time
+web/contributor.apk
+
 # local notes
 docs/
 
