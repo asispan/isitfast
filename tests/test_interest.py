@@ -555,8 +555,10 @@ def test_origin_lock(client, monkeypatch):
     assert client.get("/contributor", headers={"x-origin-auth": "s" * 32}).status_code == 200
 
 
-def test_service_refuses_to_start_without_an_origin_lock():
+@pytest.mark.parametrize("launch", [["app.pilot_http"], ["uvicorn", "app.pilot_http:app", "--port", "0"]],
+                         ids=["module", "uvicorn"])
+def test_service_refuses_to_start_without_an_origin_lock(launch):
     env = {k: v for k, v in os.environ.items() if k not in ("ORIGIN_SECRET", "ALLOW_NO_ORIGIN_LOCK")}
-    r = subprocess.run([sys.executable, "-m", "app.pilot_http"], env=env, capture_output=True, text=True, timeout=60,
+    r = subprocess.run([sys.executable, "-m", *launch], env=env, capture_output=True, text=True, timeout=60,
                        cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
     assert r.returncode != 0 and "ORIGIN_SECRET must be set" in r.stderr

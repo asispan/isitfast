@@ -1,4 +1,5 @@
-"""Isolated contributor service. Never mount the production site or start its lifespan."""
+"""Isolated contributor service. Never mount the production site or start its lifespan; this app has its own."""
+from contextlib import asynccontextmanager
 import hashlib
 import hmac
 import ipaddress
@@ -16,7 +17,20 @@ WEB = Path(os.environ.get('WEB_DIR', '/srv/web'))
 APK = WEB / 'contributor.apk'
 INTEREST = '/api/contributor/interest'
 ORIGIN_SECRET = os.environ.get('ORIGIN_SECRET', '')
-app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    """Fail closed however the service is launched (python -m, uvicorn app.pilot_http:app, ...)."""
+    from . import main as site
+    site.check_origin_lock()  # needs ORIGIN_SECRET unless ALLOW_NO_ORIGIN_LOCK=1
+    contributor._master()
+    if contributor.identity_required() or not os.environ.get('IP_SALT'):
+        raise RuntimeError('Unsafe public pilot configuration')
+    yield
+
+
+app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None, redirect_slashes=False, lifespan=lifespan)
 app.include_router(contributor.router)
 
 
@@ -99,9 +113,4 @@ def download(req: Request):
 
 
 if __name__ == '__main__':
-    from . import main as site
-    site.check_origin_lock()  # refuses to start without ORIGIN_SECRET unless ALLOW_NO_ORIGIN_LOCK=1
-    contributor._master()
-    if contributor.identity_required() or not os.environ.get('IP_SALT'):
-        raise RuntimeError('Unsafe public pilot configuration')
     uvicorn.run(app, host='0.0.0.0', port=8000, proxy_headers=False, access_log=False)
