@@ -1,0 +1,36 @@
+# Backup India speed server - speed-in2.isitfast.cloud. Runs next to other apps, so CPU, memory and the
+# number of tests at once are capped. Needs .env (mode 600) with RECEIPT_KEY, the same key as the origin.
+# The reverse proxy in front terminates TLS (HTTP/1.1 only) with request and response buffering off.
+name: isitfast-speed-in2
+services:
+  speed:
+    image: node:22-alpine
+    container_name: isitfast-speed-in2
+    restart: unless-stopped
+    user: node
+    command: ["node", "/srv/server.mjs"]
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8080
+      - COLO=HSTBOM
+      - MAX_STREAMS=12
+      - RECEIPT_KEY=${RECEIPT_KEY:?set RECEIPT_KEY in .env}
+    volumes:
+      - ./server.mjs:/srv/server.mjs:ro
+    read_only: true
+    init: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    cpus: 1.5
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [proxy]
+
+networks:
+  proxy:
+    name: nginx-proxy-manager_proxy-network
+    external: true

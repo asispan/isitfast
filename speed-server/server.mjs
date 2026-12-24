@@ -16,7 +16,11 @@ import crypto from "node:crypto";
 
 const PORT = Number(process.env.PORT || 8080);
 const KEY = process.env.RECEIPT_KEY || "";
+const HOST = process.env.HOST || "127.0.0.1";
 const COLO = process.env.COLO || "GCPBOM";
+// On a shared machine: once this many transfers are running, new tests are turned away (503 on the page's
+// ?probe=1 check, so it moves on to the next server). Transfers themselves stop at twice that. 0 = no limit.
+const MAX_STREAMS = Number(process.env.MAX_STREAMS || 0);
 const BLOCK = 4 * 1024 * 1024;
 const RECEIPT = 128;
 const MAX_DOWN = 500e6;
@@ -45,6 +49,17 @@ function cors(req) {
   };
 }
 
+let active = 0;
+function track(res) {
+  active++;
+  res.once("close", () => { active--; });
+}
+const busy = (limit) => MAX_STREAMS > 0 && active >= limit;
+function refuse(req, res) {
+  res.writeHead(503, { ...cors(req), "cache-control": "no-store", "retry-after": "15", connection: "close" });
+  res.end("busy");
+}
+
 const write = (res, buf) => new Promise((ok) => (res.write(buf) ? ok() : res.once("drain", ok)));
 
 async function down(req, res, url) {
@@ -53,7 +68,9 @@ async function down(req, res, url) {
   const block = bq >= 262144 && bq <= BLOCK && (bq & (bq - 1)) === 0 ? bq : BLOCK;
   const sid = url.searchParams.get("s");
   const headers = { ...cors(req), "content-type": "application/octet-stream", "cache-control": "no-store, no-transform" };
+  if (busy(n === 0 ? MAX_STREAMS : MAX_STREAMS * 2) && (n > 0 || url.searchParams.has("probe"))) return refuse(req, res);
   if (n === 0) { res.writeHead(200, { ...headers, "content-length": "0" }); return res.end(); }
+  track(res);
   res.writeHead(200, { ...headers, "content-length": String(n) });
   const signed = sid && SID.test(sid) && KEY;
   const id = rid();
@@ -75,6 +92,8 @@ async function down(req, res, url) {
 }
 
 function up(req, res, url) {
+  if (busy(MAX_STREAMS * 2)) return refuse(req, res);
+  track(res);
   const sid = url.searchParams.get("s");
   let bytes = 0, t0 = 0;
   req.on("data", (c) => {
@@ -105,4 +124,4 @@ const server = http.createServer((req, res) => {
 });
 server.keepAliveTimeout = 65_000;
 server.requestTimeout = 0; // long uploads/downloads
-server.listen(PORT, "127.0.0.1", () => console.log(`speed server on 127.0.0.1:${PORT}, receipts ${KEY ? "on" : "OFF"}`));
+server.listen(PORT, HOST, () => console.log(`speed server on ${HOST}:${PORT}, receipts ${KEY ? "on" : "OFF"}`));

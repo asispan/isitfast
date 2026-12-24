@@ -56,7 +56,8 @@ previewed, and returns a single-use HMAC token + session id. The browser tests a
 server (`speed-server/`, `speed-in.isitfast.cloud`, not proxied), which signs a cumulative receipt every 4 MiB of download and one per upload. `POST …/tests` needs the token
 (3 s–15 min old, used once) and, when receipts are present, the claimed speeds must be within 2× of what
 the server actually transferred (download bounded by the server-clock download phase, upload by arrival
-times). Tests only run against servers in India: if Mumbai is unreachable, our Worker and then
+times). Tests only run against servers in India: if Mumbai is unreachable, our backup there
+(`speed-in2.isitfast.cloud`) is used. If that fails too, our Worker and then
 `speed.cloudflare.com` (stored with `verified=0`) are used only when the visitor's connection reaches them at an
 Indian Cloudflare location; otherwise the test stops with an error. Carrier/ISP comes only from the ASN Cloudflare saw (`x-visitor-asn`), never the client. Because those
 edge headers are trusted, the origin serves only requests carrying a secret `X-Origin-Auth` header that a
