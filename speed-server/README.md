@@ -2,7 +2,7 @@
 
 The website's speed-test endpoint. It runs in India, on a Google Cloud VM in Mumbai (`asia-south1-a`). It works exactly like the Cloudflare Worker in `../speed-worker` (`/__down`, `/__up`, the same signed byte receipts and the same `RECEIPT_KEY`), so the origin checks results from both in the same way.
 
-**Why it exists:** our Worker runs on a Cloudflare free-plan zone, and several Indian ISPs send free-plan traffic to Cloudflare in Singapore or Marseille instead of India. Measured in our own test data, Hathway users always landed in SIN or MRS (52–160 ms) and read 55–198 Mbps down / 4–31 Mbps up on a line that measures 221/214 Mbps on Speedtest.net. Airtel and Jio also often land abroad. `web/speedtest.js` therefore always tests against this server. If it can't be reached, the page uses our Worker and then `speed.cloudflare.com`, but only when the visitor's connection reaches them at a Cloudflare location in India; otherwise the test stops with an error.
+**Why it exists:** our Worker runs on a Cloudflare free-plan zone, and several Indian ISPs send free-plan traffic to Cloudflare in Singapore or Marseille instead of India. Measured in our own test data, Hathway users always landed in SIN or MRS (52–160 ms) and read 55–198 Mbps down / 4–31 Mbps up on a line that measures 221/214 Mbps on Speedtest.net. Airtel and Jio also often land abroad. `web/speedtest.js` therefore always tests against this server. If it can't be reached, the page uses the backup below, then our Worker and then `speed.cloudflare.com`, but only when the visitor's connection reaches them at a Cloudflare location in India; otherwise the test stops with an error.
 
 | Part | What |
 |---|---|
@@ -23,4 +23,13 @@ curl -s https://speed-in.isitfast.cloud/cdn-cgi/trace   # colo=GCPBOM
 
 ## Cost
 
-The money goes on outgoing data (each test's download), not the VM. A full WiFi test downloads up to 400 MB, and a mobile one up to 75 MB. It's paid from the Google Cloud free-trial credit, which **ends on 17 Feb 2027**. After that the VM stops unless the billing account is upgraded, and website tests **fail** for everyone whose ISP routes Cloudflare abroad (most Airtel, Jio and Vi users). Upgrade billing before then.
+The money goes on outgoing data (each test's download), not the VM. A full WiFi test downloads up to 400 MB, and a mobile one up to 75 MB. It's paid from the Google Cloud free-trial credit, which **ends on 17 Feb 2027**. After that the VM stops unless the billing account is upgraded, and all website tests move to the backup, which is slower and limited. The Android apps have no backup and will fail. Upgrade billing or move the main server before then.
+
+
+## Backup - `speed-in2.isitfast.cloud`
+
+The same `server.mjs` in a container on a shared Hostinger VPS in Mumbai (`compose.backup.yml`, `colo=HSTBOM`), behind the VPS's reverse proxy. The page uses it only when the main server can't be reached.
+
+- **Limited on purpose:** 1.5 CPUs, 256 MB, and `MAX_STREAMS=12`. Once 12 transfers are running it answers new tests with 503, and the page moves on to the next server.
+- **Slower than the main server:** measured 387 Mbps down and 586 Mbps up from the main server (4 streams, 24 Dec 2026), so very fast lines read low.
+- **Proxy settings that matter:** HTTP/1.1 only, request and response buffering off, gzip off, DNS-only record.

@@ -1,5 +1,6 @@
 /* In-browser speed test against our India server (speed-in.isitfast.cloud, GCE Mumbai; speed-server/).
-   Tests always run against a server in India. If Mumbai can't be reached, our Cloudflare Worker
+   Tests always run against a server in India. If it can't be reached, our backup in Mumbai
+   (speed-in2.isitfast.cloud, Hostinger) is used. If that fails too, our Cloudflare Worker
    (speed.isitfast.cloud) and then Cloudflare's public speed.cloudflare.com are used, but only when this
    connection reaches them in India; otherwise the test stops with an error. All expose /__down and /__up.
 
@@ -20,6 +21,7 @@
    Returns { down_mbps, up_mbps, ping_ms, jitter_ms, asn, colo }. */
 (function () {
   const OWN = "https://speed.isitfast.cloud", INDIA = "https://speed-in.isitfast.cloud";
+  const INDIA2 = "https://speed-in2.isitfast.cloud"; // backup, also Mumbai (Hostinger)
   const FALLBACK = "https://speed.cloudflare.com";
   // Cloudflare locations in India (the colo= code in /cdn-cgi/trace).
   const INDIA_COLOS = new Set(["AMD", "BBI", "BLR", "BOM", "CCU", "CNN", "COK", "DEL", "HYD", "IXC", "KNU", "MAA", "NAG", "PAT"]);
@@ -217,7 +219,7 @@
     const ctrl = new AbortController();
     const t = setTimeout(() => ctrl.abort(), 5000);
     try {
-      return (await fetch(`${base}/__down?bytes=0&r=${rnd()}`, { cache: "no-store", signal: ctrl.signal })).ok;
+      return (await fetch(`${base}/__down?bytes=0&probe=1&r=${rnd()}`, { cache: "no-store", signal: ctrl.signal })).ok;
     } catch { return false; } finally { clearTimeout(t); }
   }
 
@@ -228,6 +230,7 @@
     ownFailed = false;
     // second try: a mobile connection waking up can miss the first
     if (await reachable(INDIA) || await reachable(INDIA)) { BASE = INDIA; SID = sid || null; return; }
+    if (await reachable(INDIA2)) { BASE = INDIA2; SID = sid || null; return; }
     if (await reachable(OWN)) {
       if (INDIA_COLOS.has(await colo(OWN))) { BASE = OWN; SID = sid || null; return; }
     } else ownFailed = true;
@@ -252,7 +255,7 @@
     // ASN is taken server-side from Cloudflare's view of the submit request.
     return { down_mbps: down, up_mbps: up, ping_ms: lat.ping, jitter_ms: lat.jitter, asn: null, colo: where,
       receipts: SID ? receipts.slice(0, 400) : null,
-      meta: { endpoint: BASE === OWN ? "own" : BASE === INDIA ? "india" : "fallback", own_failed: ownFailed,
+      meta: { endpoint: BASE === OWN ? "own" : BASE === INDIA || BASE === INDIA2 ? "india" : "fallback", own_failed: ownFailed,
               down_mb: Math.round(downMB * 10) / 10, up_mb: Math.round((moved / 1e6 - downMB) * 10) / 10 } };
   }
 
