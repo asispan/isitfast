@@ -21,6 +21,9 @@ const COLO = process.env.COLO || "GCPBOM";
 // On a shared machine: once this many transfers are running, new tests are turned away (503 on the page's
 // ?probe=1 check, so it moves on to the next server). Transfers themselves stop at twice that. 0 = no limit.
 const MAX_STREAMS = Number(process.env.MAX_STREAMS || 0);
+// With a limit set, a transfer may hold its slot only this long, so stalled connections can't keep the
+// server "busy". The page stops each transfer within 12 s.
+const MAX_TRANSFER_MS = Number(process.env.MAX_TRANSFER_MS || 30_000);
 const BLOCK = 4 * 1024 * 1024;
 const RECEIPT = 128;
 const MAX_DOWN = 500e6;
@@ -52,7 +55,8 @@ function cors(req) {
 let active = 0;
 function track(res) {
   active++;
-  res.once("close", () => { active--; });
+  const t = MAX_STREAMS > 0 ? setTimeout(() => res.destroy(), MAX_TRANSFER_MS) : null;
+  res.once("close", () => { active--; clearTimeout(t); });
 }
 const busy = (limit) => MAX_STREAMS > 0 && active >= limit;
 function refuse(req, res) {
@@ -92,7 +96,14 @@ async function down(req, res, url) {
 }
 
 function up(req, res, url) {
-  if (busy(MAX_STREAMS * 2)) return refuse(req, res);
+  if (busy(MAX_STREAMS * 2)) {
+    // read the body before answering: closing mid-upload reaches the browser as a network error, not a 503
+    const t = setTimeout(() => req.destroy(), MAX_TRANSFER_MS);
+    req.once("close", () => clearTimeout(t));
+    req.once("end", () => refuse(req, res));
+    req.resume();
+    return;
+  }
   track(res);
   const sid = url.searchParams.get("s");
   let bytes = 0, t0 = 0;

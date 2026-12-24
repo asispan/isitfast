@@ -55,6 +55,9 @@
     return k.length ? k.reduce((x, y) => x + y, 0) / k.length : 0;
   }
 
+  // The server turned a transfer away (it is full). Nothing measured on it counts; run() moves to the next one.
+  class Refused extends Error {}
+
   function serverMs(res) {
     // e.g. "cfSpeedEdge;dur=4, cfSpeedWorker;dur=20" - both are time spent inside Cloudflare, not on the wire.
     return [...(res.headers.get("server-timing") || "").matchAll(/dur=([\d.]+)/g)].reduce((s, m) => s + parseFloat(m[1]), 0);
@@ -97,7 +100,7 @@
     const loop = async () => {
       while (!stop) {
         try { await startStream(add, aborters); }
-        catch (e) { if (stop) return; if (++errors > 10) throw e; await sleep(200); }
+        catch (e) { if (stop) return; if (e instanceof Refused || ++errors > 10) throw e; await sleep(200); }
       }
     };
     const t0 = now();
@@ -127,7 +130,7 @@
     }
     stop = true;
     aborters.forEach((ab) => ab());
-    if (failure && !rates.length) throw failure;
+    if (failure && (failure instanceof Refused || !rates.length)) throw failure;
     if (!rates.length) { // tiny transfer budget hit before warm-up ended: fall back to overall average
       const t = (now() - t0) / 1000;
       return t > 0 ? (bytes * 8) / t / 1e6 : 0;
@@ -144,6 +147,8 @@
       try {
         const n = DOWN.chunk;
         const res = await fetch(`${BASE}/__down?bytes=${n}${SID ? `&s=${SID}&b=${BLOCK}` : ""}&r=${rnd()}`, { cache: "no-store", signal: ctrl.signal });
+        if (res.status === 503) throw new Refused("server busy");
+        if (!res.ok) throw new Error(`download failed (${res.status})`);
         const rd = res.body.getReader();
         // receipt windows: the last RECEIPT bytes before every BLOCK boundary (and before the end)
         let off = 0, k = 1, buf = [];
@@ -208,7 +213,9 @@
       x.onloadend = () => {
         aborters.delete(ab);
         if (SID && x.status === 200 && x.responseText.startsWith(SID)) receipts.push(x.responseText.trim());
-        x.status || sent ? resolve() : reject(new Error("upload failed"));
+        if (x.status === 503) reject(new Refused("server busy"));
+        else if (x.status >= 400) reject(new Error(`upload failed (${x.status})`));
+        else x.status || sent ? resolve() : reject(new Error("upload failed"));
       };
       x.open("POST", `${BASE}/__up?${SID ? `s=${SID}&` : ""}r=${rnd()}`);
       x.send(body);
@@ -226,15 +233,16 @@
   // Mumbai, always. Several Indian ISPs (Airtel, Jio, Hathway) send Cloudflare traffic to Singapore or
   // Marseille, 60-260 ms away, which misreads the line, so Cloudflare is only a backup and only when this
   // connection reaches it in India. No result is better than one measured abroad.
-  async function pickEndpoint(sid) {
+  async function pickEndpoint(sid, full = new Set()) { // full: servers that refused this test
     ownFailed = false;
     // second try: a mobile connection waking up can miss the first
-    if (await reachable(INDIA) || await reachable(INDIA)) { BASE = INDIA; SID = sid || null; return; }
-    if (await reachable(INDIA2)) { BASE = INDIA2; SID = sid || null; return; }
-    if (await reachable(OWN)) {
+    if (!full.has(INDIA) && (await reachable(INDIA) || await reachable(INDIA))) { BASE = INDIA; SID = sid || null; return; }
+    if (!full.has(INDIA2) && await reachable(INDIA2)) { BASE = INDIA2; SID = sid || null; return; }
+    if (full.has(OWN)) { /* skip */ } else if (await reachable(OWN)) {
       if (INDIA_COLOS.has(await colo(OWN))) { BASE = OWN; SID = sid || null; return; }
     } else ownFailed = true;
-    if (await reachable(FALLBACK) && INDIA_COLOS.has(await colo(FALLBACK))) { BASE = FALLBACK; SID = null; return; } // no receipts
+    if (!full.has(FALLBACK) && await reachable(FALLBACK) && INDIA_COLOS.has(await colo(FALLBACK))) { BASE = FALLBACK; SID = null; return; } // no receipts
+    if (full.size) throw new Error("Our test servers are busy right now. Please try again in a minute.");
     throw new Error("Couldn't reach our test server in India. Check your connection and try again.");
   }
 
@@ -242,9 +250,18 @@
     const frugal = network === "cellular" || !!(navigator.connection && navigator.connection.saveData);
     ({ DOWN, UP } = frugal ? PROFILES.frugal : PROFILES.full);
     upBlob = null;
-    receipts = [];
-    onPhase && onPhase("Connecting…");
-    await pickEndpoint(sid);
+    const full = new Set();
+    for (;;) {
+      receipts = [];
+      onPhase && onPhase("Connecting…");
+      await pickEndpoint(sid, full);
+      try { return await runOn({ onPing, onDown, onUp, onPhase }); }
+      catch (e) { if (!(e instanceof Refused)) throw e; full.add(BASE); }
+    }
+  }
+
+  // One whole test on the chosen server (BASE).
+  async function runOn({ onPing, onDown, onUp, onPhase }) {
     const [lat, where] = await Promise.all([latency(15, onPing), colo()]);
     onPhase && onPhase("Measuring download…");
     moved = 0;
