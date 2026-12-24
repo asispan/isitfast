@@ -123,33 +123,6 @@ place link (laptop → phone hand-off, table cards); without `p` it opens "Test 
 most tested places (`GET /api/hotspot`, Bengaluru first). Visitors who already allowed location see the map
 around them.
 
-## Run it yourself
-
-```sh
-cp .env.example .env                                 # fill in IP_SALT, RECEIPT_KEY, GOOGLE_MAPS_KEY, …
-docker compose up -d --build                         # compose joins an external proxy network; remove
-                                                     # the `networks:` block and map a port for standalone
-docker exec isitfast python -m app.seed              # fetch OSM places for the seeded cities
-docker exec isitfast python -m app.ookla_ingest --force
-```
-
-Without Docker: `pip install -r requirements.txt` then
-`uvicorn app.main:app --port 8766` with the same env vars (`DATA_DIR` for the SQLite files; for local dev without
-Cloudflare in front, `ALLOW_NO_ORIGIN_LOCK=1`).
-
-Tests: `pip install -r requirements-dev.txt && python -m pytest -q`.
-Concurrency soak: `python tests/soak.py http://127.0.0.1:8766 4000 32`.
-
-Required env (see `.env.example`): `IP_SALT` (long random; the app refuses weak/default salts),
-`RECEIPT_KEY` (same value as the Worker secret), `GOOGLE_MAPS_KEY` + `GOOGLE_MAP_ID` (a Maps JS key
-restricted to your domain). Local dev may set `DEV_ASN` instead of the edge header.
-
-Speed Worker: `cd speed-worker && npx wrangler deploy` (secret: `npx wrangler secret put RECEIPT_KEY`).
-
-Load, measured locally (M4 laptop, 3 workers, prod data copy): ~650–700 mixed req/s at 8–32 concurrent
-connections with zero errors; throughput falls to ~300 req/s at 64–128 connections (one dropped
-connection at 128). In production most reads are Cloudflare cache hits and never reach the origin.
-
 ## Licence
 
 Code: [GNU AGPL-3.0](LICENSE). If you run a modified version as a network service, you must offer its source to
