@@ -28,6 +28,7 @@ const BLOCK = 4 * 1024 * 1024;
 const RECEIPT = 128;
 const MAX_DOWN = 500e6;
 const MAX_UP = 200e6;
+const MAX_DRAIN = 4 * 1024 * 1024; // of a refused upload; the page sends at most ~2 MB per request
 const SID = /^[0-9a-f]{16}$/;
 const ALLOWED = ["https://isitfast.cloud", "https://www.isitfast.cloud", "https://isitfast.space",
   "https://www.isitfast.space", "http://127.0.0.1:8766", "http://localhost:8766"];
@@ -52,7 +53,7 @@ function cors(req) {
   };
 }
 
-let active = 0;
+let active = 0, draining = 0;
 function track(res) {
   active++;
   const t = MAX_STREAMS > 0 ? setTimeout(() => res.destroy(), MAX_TRANSFER_MS) : null;
@@ -97,11 +98,15 @@ async function down(req, res, url) {
 
 function up(req, res, url) {
   if (busy(MAX_STREAMS * 2)) {
-    // read the body before answering: closing mid-upload reaches the browser as a network error, not a 503
+    // Read the body before answering: closing mid-upload reaches the browser as a network error, not a 503.
+    // Only for page-sized uploads, and only MAX_STREAMS at once; anything beyond that is cut off right away.
+    if (draining >= MAX_STREAMS || Number(req.headers["content-length"]) > MAX_DRAIN) { res.once("finish", () => req.destroy()); return refuse(req, res); }
+    draining++;
+    let read = 0;
     const t = setTimeout(() => req.destroy(), MAX_TRANSFER_MS);
-    req.once("close", () => clearTimeout(t));
+    res.once("close", () => { draining--; clearTimeout(t); });
+    req.on("data", (c) => { read += c.length; if (read > MAX_DRAIN) req.destroy(); });
     req.once("end", () => refuse(req, res));
-    req.resume();
     return;
   }
   track(res);
