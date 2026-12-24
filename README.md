@@ -29,7 +29,7 @@ between mobile download (ring = area average) and community WiFi (solid = tested
 
 ```
 Cloudflare (proxied; transform rule → x-visitor-asn; cache rule: GET /api/places/* respects origin headers)
-  ├─ speed.isitfast.cloud  Worker (speed-worker/) - /__down, /__up with HMAC-signed byte receipts
+  ├─ speed.isitfast.cloud  Worker (speed-worker/) - backup speed endpoint, used only when reached in India
   └─ reverse proxy → container `isitfast` :8000 (WEB_WORKERS uvicorn processes, default 3)
        FastAPI + SQLite (/data volume)
          app.db        places, community tests, test tokens, caches (ASN, geocode), metrics, job stamps
@@ -52,12 +52,13 @@ place, widened by the device's reported accuracy up to 150 m, because laptops lo
 first test at a Google place (which pins it where you stand) needs ±50 m or better. It rate-limits per
 connection (60 starts / 30 tests per hour, 20 per place - sized for a coworking space behind one NAT
 address), creates the place if it was only being
-previewed, and returns a single-use HMAC token + session id. The browser tests against our Worker, which
-signs a cumulative receipt every 4 MiB of download and one per upload. `POST …/tests` needs the token
+previewed, and returns a single-use HMAC token + session id. The browser tests against our Mumbai
+server (`speed-server/`, `speed-in.isitfast.cloud`, not proxied), which signs a cumulative receipt every 4 MiB of download and one per upload. `POST …/tests` needs the token
 (3 s–15 min old, used once) and, when receipts are present, the claimed speeds must be within 2× of what
-the Worker actually transferred (download bounded by the Worker-clock download phase, upload by arrival
-times). If our Worker is unreachable the test falls back to `speed.cloudflare.com` and is stored with
-`verified=0`. Carrier/ISP comes only from the ASN Cloudflare saw (`x-visitor-asn`), never the client. Because those
+the server actually transferred (download bounded by the server-clock download phase, upload by arrival
+times). Tests only run against servers in India: if Mumbai is unreachable, our Worker and then
+`speed.cloudflare.com` (stored with `verified=0`) are used only when the visitor's connection reaches them at an
+Indian Cloudflare location; otherwise the test stops with an error. Carrier/ISP comes only from the ASN Cloudflare saw (`x-visitor-asn`), never the client. Because those
 edge headers are trusted, the origin serves only requests carrying a secret `X-Origin-Auth` header that a
 Cloudflare transform rule adds (`ORIGIN_SECRET`); requests sent straight to the server get 403. The app refuses
 to start without `ORIGIN_SECRET` (16+ chars); set `ALLOW_NO_ORIGIN_LOCK=1` only for local dev or an origin that is

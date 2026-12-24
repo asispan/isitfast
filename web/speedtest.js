@@ -1,6 +1,7 @@
-/* In-browser speed test against our own Cloudflare Worker (speed.isitfast.cloud, nearest edge) or our
-   India server (speed-in.isitfast.cloud, GCE Mumbai; speed-server/) when it is clearly closer, with
-   Cloudflare's public speed.cloudflare.com as a fallback. All expose /__down and /__up.
+/* In-browser speed test against our India server (speed-in.isitfast.cloud, GCE Mumbai; speed-server/).
+   Tests always run against a server in India. If Mumbai can't be reached, our Cloudflare Worker
+   (speed.isitfast.cloud) and then Cloudflare's public speed.cloudflare.com are used, but only when this
+   connection reaches them in India; otherwise the test stops with an error. All expose /__down and /__up.
 
    Our Worker and India server sign byte receipts (speed-worker/src/index.js, speed-server/server.mjs): every 4 MiB of a download ends in a
    128-byte receipt, and each upload response is one. They are sent with the result so the server can
@@ -20,19 +21,11 @@
 (function () {
   const OWN = "https://speed.isitfast.cloud", INDIA = "https://speed-in.isitfast.cloud";
   const FALLBACK = "https://speed.cloudflare.com";
-  // QA override, read once at load: the app rewrites the address to /p/<id> (dropping the query) before
-  // a test starts, so it is kept for the tab in sessionStorage. ?speed=auto clears it.
-  const FORCE = (() => {
-    try {
-      const q = new URLSearchParams(location.search).get("speed");
-      if (q === "india" || q === "own") sessionStorage.setItem("isitfast.speed", q);
-      else if (q === "auto") sessionStorage.removeItem("isitfast.speed");
-      return sessionStorage.getItem("isitfast.speed");
-    } catch { return null; }
-  })();
+  // Cloudflare locations in India (the colo= code in /cdn-cgi/trace).
+  const INDIA_COLOS = new Set(["AMD", "BBI", "BLR", "BOM", "CCU", "CNN", "COK", "DEL", "HYD", "IXC", "KNU", "MAA", "NAG", "PAT"]);
   // Receipt every 1 MiB: on mobile data a stream may only run ~5 s, so coarse receipts undercount it.
   const BLOCK = 1024 * 1024, RECEIPT = 128;
-  let BASE = OWN, SID = null, moved = 0, ownFailed = false;
+  let BASE = INDIA, SID = null, moved = 0, ownFailed = false;
   let receipts = [];
   // Fixed broadband: long windows and big caps so gigabit links are measured properly.
   // Mobile data / Data Saver: shorter windows and hard caps (~75 MB down + ~25 MB up at most).
@@ -84,11 +77,13 @@
     return { ping: median(samples), jitter: jit.length ? jit.reduce((a, b) => a + b, 0) / jit.length : 0 };
   }
 
-  async function colo() {
+  async function colo(base = BASE) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
     try {
-      const t = await (await fetch(`${BASE}/cdn-cgi/trace`, { cache: "no-store" })).text();
-      return (/^colo=(\w+)/m.exec(t) || [])[1] || null;
-    } catch { return null; }
+      const r = await fetch(`${base}/cdn-cgi/trace`, { cache: "no-store", signal: ctrl.signal });
+      return (/^colo=(\w+)/m.exec(await r.text()) || [])[1] || null;
+    } catch { return null; } finally { clearTimeout(t); }
   }
 
   // Drive `startStream` on cfg.streams parallel connections; it must call add(bytes)
@@ -218,38 +213,26 @@
     });
   }
 
-  // Our Cloudflare Worker or our India server (GCE Mumbai), whichever is clearly closer, else Cloudflare's
-  // public endpoint (no receipts then). Several Indian ISPs (Hathway, often Airtel/Jio) send traffic for
-  // Cloudflare free-plan sites to Singapore or Marseille, 60–160 ms away, which reads far below the line's
-  // real speed; the India server is ~10–40 ms from most Indian users. Cloudflare stays the default when
-  // it is about as close, since its traffic costs us nothing.
-  async function rtt(base) {
-    const once = async () => {
-      const ctrl = new AbortController();
-      const t = setTimeout(() => ctrl.abort(), 3000);
-      const t0 = performance.now();
-      try {
-        const r = await fetch(`${base}/__down?bytes=0&r=${rnd()}`, { cache: "no-store", signal: ctrl.signal });
-        return r.ok ? performance.now() - t0 : Infinity;
-      } catch { return Infinity; } finally { clearTimeout(t); }
-    };
-    if (await once() === Infinity) return Infinity; // the first round trip also opens the connection
-    let best = Infinity;
-    for (let i = 0; i < 3; i++) best = Math.min(best, await once());
-    return best;
+  async function reachable(base) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 5000);
+    try {
+      return (await fetch(`${base}/__down?bytes=0&r=${rnd()}`, { cache: "no-store", signal: ctrl.signal })).ok;
+    } catch { return false; } finally { clearTimeout(t); }
   }
 
+  // Mumbai, always. Several Indian ISPs (Airtel, Jio, Hathway) send Cloudflare traffic to Singapore or
+  // Marseille, 60-260 ms away, which misreads the line, so Cloudflare is only a backup and only when this
+  // connection reaches it in India. No result is better than one measured abroad.
   async function pickEndpoint(sid) {
-    const force = FORCE; // QA: ?speed=india|own
-    if (force === "india" || force === "own") { BASE = force === "india" ? INDIA : OWN; SID = sid || null; return; }
-    const [own, india] = await Promise.all([rtt(OWN), rtt(INDIA)]);
-    ownFailed = own === Infinity;
-    const useIndia = india !== Infinity && (own === Infinity || india < own - 15 || india < own * 0.6);
-    if (useIndia || own !== Infinity) {
-      BASE = useIndia ? INDIA : OWN; SID = sid || null;
-      return;
-    }
-    BASE = FALLBACK; SID = null;
+    ownFailed = false;
+    // second try: a mobile connection waking up can miss the first
+    if (await reachable(INDIA) || await reachable(INDIA)) { BASE = INDIA; SID = sid || null; return; }
+    if (await reachable(OWN)) {
+      if (INDIA_COLOS.has(await colo(OWN))) { BASE = OWN; SID = sid || null; return; }
+    } else ownFailed = true;
+    if (await reachable(FALLBACK) && INDIA_COLOS.has(await colo(FALLBACK))) { BASE = FALLBACK; SID = null; return; } // no receipts
+    throw new Error("Couldn't reach our test server in India. Check your connection and try again.");
   }
 
   async function run({ network, sid, onPing, onDown, onUp, onPhase } = {}) {
