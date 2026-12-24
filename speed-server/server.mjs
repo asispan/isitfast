@@ -21,10 +21,14 @@ const COLO = process.env.COLO || "GCPBOM";
 // On a shared machine: once this many transfers are running, new tests are turned away (503 on the page's
 // ?probe=1 check, so it moves on to the next server). Transfers themselves stop at twice that. 0 = no limit.
 const MAX_STREAMS = Number(process.env.MAX_STREAMS || 0);
+// With a limit set, a transfer may hold its slot only this long, so stalled connections can't keep the
+// server "busy". The page stops each transfer within 12 s.
+const MAX_TRANSFER_MS = Number(process.env.MAX_TRANSFER_MS || 30_000);
 const BLOCK = 4 * 1024 * 1024;
 const RECEIPT = 128;
 const MAX_DOWN = 500e6;
 const MAX_UP = 200e6;
+const MAX_DRAIN = 4 * 1024 * 1024; // of a refused upload; the page sends at most ~2 MB per request
 const SID = /^[0-9a-f]{16}$/;
 const ALLOWED = ["https://isitfast.cloud", "https://www.isitfast.cloud", "https://isitfast.space",
   "https://www.isitfast.space", "http://127.0.0.1:8766", "http://localhost:8766"];
@@ -49,10 +53,11 @@ function cors(req) {
   };
 }
 
-let active = 0;
+let active = 0, draining = 0;
 function track(res) {
   active++;
-  res.once("close", () => { active--; });
+  const t = MAX_STREAMS > 0 ? setTimeout(() => res.destroy(), MAX_TRANSFER_MS) : null;
+  res.once("close", () => { active--; clearTimeout(t); });
 }
 const busy = (limit) => MAX_STREAMS > 0 && active >= limit;
 function refuse(req, res) {
@@ -92,7 +97,18 @@ async function down(req, res, url) {
 }
 
 function up(req, res, url) {
-  if (busy(MAX_STREAMS * 2)) return refuse(req, res);
+  if (busy(MAX_STREAMS * 2)) {
+    // Read the body before answering: closing mid-upload reaches the browser as a network error, not a 503.
+    // Only for page-sized uploads, and only MAX_STREAMS at once; anything beyond that is cut off right away.
+    if (draining >= MAX_STREAMS || Number(req.headers["content-length"]) > MAX_DRAIN) { res.once("finish", () => req.destroy()); return refuse(req, res); }
+    draining++;
+    let read = 0;
+    const t = setTimeout(() => req.destroy(), MAX_TRANSFER_MS);
+    res.once("close", () => { draining--; clearTimeout(t); });
+    req.on("data", (c) => { read += c.length; if (read > MAX_DRAIN) req.destroy(); });
+    req.once("end", () => refuse(req, res));
+    return;
+  }
   track(res);
   const sid = url.searchParams.get("s");
   let bytes = 0, t0 = 0;
