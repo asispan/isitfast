@@ -11,16 +11,19 @@ function check(name, got, want) {
   if (!ok) process.exitCode = 1;
 }
 
-// servers: host -> { probe, down, up } HTTP statuses (default 200); a host that is missing is unreachable
+// servers: host -> { probe, down, up } HTTP statuses (default 200); a host that is missing is unreachable.
+// after: down/up only start failing this many ms after the first transfer of that kind
 function stub(servers, colos) {
   globalThis.window = {};
+  const first = {};
+  const failing = (s, kind) => s[kind] && Date.now() - (first[kind] ??= Date.now()) >= (s.after || 0);
   globalThis.fetch = async (u) => {
     const url = new URL(u), s = servers[url.host];
     if (!s) throw new Error("down");
     if (url.pathname === "/cdn-cgi/trace") return new Response(`colo=${colos[url.host]}\n`);
     if (url.searchParams.get("bytes") === "0") return new Response("", { status: (url.searchParams.has("probe") && s.probe) || 200 });
     await sleep(5);
-    return s.down ? new Response("busy", { status: s.down }) : new Response(new Uint8Array(20000));
+    return failing(s, "down") ? new Response("busy", { status: s.down }) : new Response(new Uint8Array(20000));
   };
   globalThis.XMLHttpRequest = class {
     constructor() { this.upload = {}; this.status = 0; this.responseText = ""; }
@@ -31,7 +34,7 @@ function stub(servers, colos) {
       if (this.gone) return;
       this.upload.onprogress({ loaded: body.size });
       this.upload.onload();
-      this.status = servers[this.host].up || 200;
+      this.status = failing(servers[this.host], "up") ? servers[this.host].up : 200;
       this.onloadend();
     }
   };
@@ -64,5 +67,7 @@ async function run(name, servers, colos, want) {
   await run("whole test on mumbai", { [I]: ok }, {}, `https://${I} down=true up=true`);
   await run("download refused, restarts on worker", { [J]: { down: 503 }, [O]: ok }, { [O]: "BLR" }, `https://${O} down=true up=true`);
   await run("upload refused, restarts on worker", { [J]: { up: 503 }, [O]: ok }, { [O]: "BLR" }, `https://${O} down=true up=true`);
+  await run("download refused partway, restarts on worker", { [J]: { down: 503, after: 80 }, [O]: ok }, { [O]: "BLR" }, `https://${O} down=true up=true`);
+  await run("upload refused partway, restarts on worker", { [J]: { up: 503, after: 80 }, [O]: ok }, { [O]: "BLR" }, `https://${O} down=true up=true`);
   await run("refused, nothing else in india", { [J]: { down: 503 }, [O]: ok }, { [O]: "SIN" }, busy);
 })();
